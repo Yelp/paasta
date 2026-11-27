@@ -135,3 +135,11 @@ These are the keys that may exist in system configs:
     * ``max_mem``: The memory limit, in MiB.
 
     Example: ``"pool_limits": {"uswest1-prod": {"default": {"max_cpus": 29.5, "max_mem": 240000}}}``
+
+  * ``vertical_autoscaling``: Cluster-wide settings for instances whose ``vertical_autoscaling`` type is a ``vpa-*`` type.
+    A dictionary with the following keys:
+
+    * ``enabled``: Whether PaaSTA creates VerticalPodAutoscalers (VPAs) on this cluster. Defaults to ``false``.
+      Setting it back to ``false`` deletes the VPAs PaaSTA created, and every instance falls back to the autotuner.
+
+    Example: ``"vertical_autoscaling": {"enabled": true}``
