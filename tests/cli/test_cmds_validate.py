@@ -2269,6 +2269,59 @@ fake_instance:
         assert validate_pool_limits("fake-service-path") is expected
 
 
+@pytest.mark.parametrize(
+    "mem, comment, expected",
+    [
+        (8192, "", False),
+        (4096, "", False),
+        (8192, "# override-need-large-pod", True),
+        (1024, "", True),
+    ],
+)
+def test_validate_pool_limits_mem(mem, comment, expected):
+    instance_config = f"""
+---
+fake_instance:
+  mem: {mem} {comment}
+  pool: stable
+"""
+    with mock.patch(
+        "paasta_tools.cli.cmds.validate.PaastaServiceConfigLoader", autospec=True
+    ) as mock_config_loader_class, mock.patch(
+        "paasta_tools.cli.cmds.validate.load_system_paasta_config",
+        autospec=True,
+        return_value=SystemPaastaConfig(
+            config={"pool_limits": {"fake_cluster": {"stable": {"max_mem": 4096}}}},
+            directory="/some/test/dir",
+        ),
+    ), mock.patch(
+        "paasta_tools.cli.cmds.validate.path_to_soa_dir_service",
+        autospec=True,
+        return_value=("fake_soa_dir", "fake_service"),
+    ), mock.patch(
+        "paasta_tools.cli.cmds.validate.os.path.exists",
+        autospec=True,
+        return_value=False,
+    ), mock.patch(
+        "paasta_tools.cli.cmds.validate.get_file_contents",
+        autospec=True,
+        return_value=instance_config,
+    ):
+        mock_config_loader = mock_config_loader_class.return_value
+        mock_config_loader.clusters = ["fake_cluster"]
+        mock_config_loader.instance_configs.return_value = [
+            mock.Mock(
+                get_mem=mock.Mock(return_value=mem),
+                get_pool=mock.Mock(return_value="stable"),
+                get_instance=mock.Mock(return_value="fake_instance"),
+                get_config_path=mock.Mock(
+                    return_value="fake_soa_dir/fake_service/eks-fake_cluster.yaml"
+                ),
+            )
+        ]
+        assert validate_pool_limits("fake-service-path") is expected
+
+
 @patch("paasta_tools.cli.cmds.validate.PaastaServiceConfigLoader", autospec=True)
 @patch("paasta_tools.cli.cmds.validate.load_system_paasta_config", autospec=True)
 @patch("paasta_tools.cli.cmds.validate.path_to_soa_dir_service", autospec=True)
