@@ -145,7 +145,7 @@ These are the keys that may exist in system configs:
     * ``min_cpus`` and ``min_memory``: Default lower bounds on the VPA's CPU (in cores) and memory (in MiB) recommendations for an instance's main container.
       A ``min`` in the instance's ``autotune_limits`` replaces them.
 
-    The VPA's CPU recommendation is also capped at the instance's pool's ``max_cpus`` in ``pool_limits``.
+    The VPA's CPU and memory recommendations are also capped at the instance's pool's ``max_cpus`` and ``max_mem`` in ``pool_limits``.
     If a lower bound ends up above the upper bound, PaaSTA lowers it to the upper bound.
 
     Example: ``"vertical_autoscaling": {"enabled": true, "update_mode": "Off", "min_cpus": 0.25, "min_memory": 512}``
