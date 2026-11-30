@@ -83,8 +83,8 @@ from mypy_extensions import TypedDict
 from service_configuration_lib import read_service_configuration
 
 import paasta_tools.cli.fsm
-from paasta.paasta_tools.kubernetes_tools import FirewallRuleDict
 from paasta_tools import yaml_tools as yaml
+from paasta_tools.kubernetes_tools import FirewallRuleDict
 
 # DO NOT CHANGE SPACER, UNLESS YOU'RE PREPARED TO CHANGE ALL INSTANCES
 # OF IT IN OTHER LIBRARIES (i.e. service_configuration_lib).
