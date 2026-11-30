@@ -126,3 +126,12 @@ These are the keys that may exist in system configs:
     ``table_name``.
 
     Example: ``"slack_thread_writer_config": {"table_name": "deploy-slack-threads", "region": "us-west-2"}``
+
+  * ``pool_limits``: Per-node limits for pools, as a dictionary of cluster to pool to limits.
+    ``paasta validate`` fails an EKS instance whose ``cpus`` or ``mem`` is at or above its pool's limit,
+    unless the instance's yelpsoa config has an ``# override-`` comment next to that key. Each pool's limits can have:
+
+    * ``max_cpus``: The CPU limit, in cores.
+    * ``max_mem``: The memory limit, in MiB.
+
+    Example: ``"pool_limits": {"uswest1-prod": {"default": {"max_cpus": 29.5, "max_mem": 240000}}}``

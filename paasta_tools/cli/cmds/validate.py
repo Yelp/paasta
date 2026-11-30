@@ -938,8 +938,8 @@ def validate_pool_limits(service_path: str) -> bool:
     For the most part, this isn't normally an issue - but there are several pools where
     folks tend to want to run extra-large workloads that won't fit (e.g., large single-node batches).
 
-    Users can override this check by adding an # override- comment next to `cpus` in their
-    yelpsoa config.
+    Users can override this check by adding an # override- comment next to `cpus` or `mem`
+    in their yelpsoa config.
     """
     soa_dir, service = path_to_soa_dir_service(service_path)
     returncode = True
@@ -969,22 +969,39 @@ def validate_pool_limits(service_path: str) -> bool:
             if pool_limits is None:
                 continue
 
-            cpu = instance_config.get_cpus()
-            if cpu < pool_limits["max_cpus"]:
-                continue
-            if _pool_limit_is_overridden(instance_config, key="cpus"):
-                continue
-
             instance = instance_config.get_instance()
-            returncode = False
-            print(
-                failure(
-                    f"{service}.{instance} in {cluster} has {cpu} CPUs, which exceeds the recommended limit of {pool_limits['max_cpus']} for the {pool} pool."
-                    " To override, add a comment next to cpus in your yelpsoa config (e.g. cpus: 32  # override-need-large-pod)."
-                    " If you have any questions, reach out to #compute-infra.",
-                    "",
-                )
-            )
+
+            max_cpus = pool_limits.get("max_cpus")
+            if max_cpus is not None:
+                cpu = instance_config.get_cpus()
+                if cpu >= max_cpus and not _pool_limit_is_overridden(
+                    instance_config, key="cpus"
+                ):
+                    returncode = False
+                    print(
+                        failure(
+                            f"{service}.{instance} in {cluster} has {cpu} CPUs, which exceeds the recommended limit of {max_cpus} for the {pool} pool."
+                            " To override, add a comment next to cpus in your yelpsoa config (e.g. cpus: 32  # override-need-large-pod)."
+                            " If you have any questions, reach out to #compute-infra.",
+                            "",
+                        )
+                    )
+
+            max_mem = pool_limits.get("max_mem")
+            if max_mem is not None:
+                mem = instance_config.get_mem()
+                if mem >= max_mem and not _pool_limit_is_overridden(
+                    instance_config, key="mem"
+                ):
+                    returncode = False
+                    print(
+                        failure(
+                            f"{service}.{instance} in {cluster} has {mem} MiB of memory, which exceeds the recommended limit of {max_mem} MiB for the {pool} pool."
+                            " To override, add a comment next to mem in your yelpsoa config (e.g. mem: 250000  # override-need-large-pod)."
+                            " If you have any questions, reach out to #compute-infra.",
+                            "",
+                        )
+                    )
     return returncode
 
 
