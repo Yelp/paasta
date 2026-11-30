@@ -12,7 +12,6 @@ from kubernetes.client import V1NetworkPolicySpec
 from kubernetes.client import V1ObjectMeta
 
 from paasta_tools.firewall_tools import FirewallConfigDict
-from paasta_tools.firewall_tools import FirewallPortDict
 from paasta_tools.firewall_tools import FirewallRuleDict
 from paasta_tools.firewall_tools import _egress_rule_for_firewall_rule
 from paasta_tools.firewall_tools import _ingress_rule_for_firewall_rule
@@ -21,6 +20,7 @@ from paasta_tools.firewall_tools import _peer_for_cidr
 from paasta_tools.firewall_tools import _peers_for_firewall_rule
 from paasta_tools.firewall_tools import create_network_policy
 from paasta_tools.firewall_tools import network_policy_for_service_instance
+from paasta_tools.kubernetes_tools import FirewallPortDict
 from paasta_tools.kubernetes_tools import InvalidKubernetesConfig
 
 
