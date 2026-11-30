@@ -2010,6 +2010,8 @@ class SystemPaastaConfigDict(TypedDict, total=False):
     monitoring_config: Dict
     nerve_readiness_check_script: List[str]
     nerve_register_k8s_terminating: bool
+    network_policy_baseline_egress: List[Dict]
+    network_policy_baseline_ingress: List[Dict]
     paasta_native: PaastaNativeConfig
     paasta_status_version: str
     pdb_max_unavailable: Union[str, int]
@@ -2638,6 +2640,12 @@ class SystemPaastaConfig:
 
     def get_pdb_max_unavailable(self) -> Union[str, int]:
         return self.config_dict.get("pdb_max_unavailable", 0)
+
+    def get_network_policy_baseline_egress(self) -> List[Dict]:
+        return self.config_dict.get("network_policy_baseline_egress", [])
+
+    def get_network_policy_baseline_ingress(self) -> List[Dict]:
+        return self.config_dict.get("network_policy_baseline_ingress", [])
 
     def get_pod_defaults(self) -> Dict[str, Any]:
         return self.config_dict.get("pod_defaults", {})

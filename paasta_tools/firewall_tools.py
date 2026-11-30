@@ -12,7 +12,6 @@
 # limitations under the License.
 import ipaddress
 from typing import List
-from typing import Literal
 from typing import cast
 
 from kubernetes.client import V1IPBlock
@@ -24,8 +23,9 @@ from kubernetes.client import V1NetworkPolicyPeer
 from kubernetes.client import V1NetworkPolicyPort
 from kubernetes.client import V1NetworkPolicySpec
 from kubernetes.client import V1ObjectMeta
-from mypy_extensions import TypedDict
 
+from paasta_tools.kubernetes_tools import FirewallConfigDict
+from paasta_tools.kubernetes_tools import FirewallRuleDict
 from paasta_tools.kubernetes_tools import InvalidKubernetesConfig
 from paasta_tools.kubernetes_tools import KubeClient
 from paasta_tools.kubernetes_tools import get_kubernetes_app_name
@@ -34,24 +34,6 @@ FIREWALL_RULE_KEYS = {
     "egress": ("to_cidrs"),
     "ingress": ("from_cidrs"),
 }
-
-
-class FirewallPortDict(TypedDict, total=False):
-    protocol: Literal["TCP", "UDP", "SCTP"]
-    port: int
-    end_port: int
-
-
-class FirewallRuleDict(TypedDict, total=False):
-    to_cidrs: List[str]
-    from_cidrs: List[str]
-    ports: List[FirewallPortDict]
-
-
-class FirewallConfigDict(TypedDict, total=False):
-    egress: List[FirewallRuleDict]
-    ingress: List[FirewallRuleDict]
-
 
 def network_policy_for_service_instance(
     service: str,
@@ -119,23 +101,22 @@ def network_policy_for_service_instance(
 
     return network_policy
 
-
 def create_network_policy(
     kube_client: KubeClient,
     network_policy: V1NetworkPolicy,
     namespace: str,
-) -> None:
+) -> V1NetworkPolicy:
     """
     Create k8s NetworkPolicy in specified namespace.
 
     :param kube_client: k8s client
     :param network_policy: V1NetworkPolicy object to create
     :param namespace: Namespace to create NetworkPolicy in
+    :return: The created NetworkPolicy
     """
     return kube_client.networking.create_namespaced_network_policy(
         namespace=namespace, body=network_policy
     )
-
 
 def _peer_for_cidr(cidr: str) -> V1NetworkPolicyPeer:
     """
@@ -147,7 +128,6 @@ def _peer_for_cidr(cidr: str) -> V1NetworkPolicyPeer:
     """
     ipaddress.ip_network(cidr)  # will raise ValueError if bad CIDR
     return V1NetworkPolicyPeer(ip_block=V1IPBlock(cidr=cidr))
-
 
 def _network_policy_ports(rule: FirewallRuleDict) -> List[V1NetworkPolicyPort]:
     """
@@ -169,7 +149,6 @@ def _network_policy_ports(rule: FirewallRuleDict) -> List[V1NetworkPolicyPort]:
         )
     return ports
 
-
 def _peers_for_firewall_rule(
     direction: str, rule: FirewallRuleDict
 ) -> List[V1NetworkPolicyPeer]:
@@ -188,7 +167,6 @@ def _peers_for_firewall_rule(
         )
     return [_peer_for_cidr(cidr) for cidr in cidrs]
 
-
 def _egress_rule_for_firewall_rule(rule: FirewallRuleDict) -> V1NetworkPolicyEgressRule:
     """
     Translate firewall rule into V1NetworkPolicyEgressRule.
@@ -200,7 +178,6 @@ def _egress_rule_for_firewall_rule(rule: FirewallRuleDict) -> V1NetworkPolicyEgr
         to=_peers_for_firewall_rule("egress", rule),
         ports=_network_policy_ports(rule),
     )
-
 
 def _ingress_rule_for_firewall_rule(
     rule: FirewallRuleDict,
