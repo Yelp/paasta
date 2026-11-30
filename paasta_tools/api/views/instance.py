@@ -60,6 +60,11 @@ log = logging.getLogger(__name__)
 # expected EOF at which to reconnect instead of an abrupt connection reset.
 POD_LOGS_FOLLOW_STREAM_SECONDS = 115
 
+# Kubernetes pod names are DNS-1123 subdomains. Besides documenting valid
+# input, this prevents field-selector injection through commas, equals signs,
+# or other selector operators embedded in pod_name.
+KUBERNETES_DNS_SUBDOMAIN_RE = re.compile(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?")
+
 
 def _stream_kube_log_response(
     kube_response: Any, follow_timeout: Optional[float]
@@ -559,6 +564,11 @@ def _find_pods_by_name(
     """Find PaaSTA pods by exact name cluster-wide, optionally filtering by
     full service/instance identity. The apiserver applies the name selector;
     identity filtering also considers annotations so hashed labels work."""
+    if not KUBERNETES_DNS_SUBDOMAIN_RE.fullmatch(pod_name):
+        raise ApiFailure(
+            "pod_name must be a valid DNS-1123 subdomain",
+            400,
+        )
     pods = settings.kubernetes_client.core.list_pod_for_all_namespaces(
         field_selector=f"metadata.name={pod_name}",
         # Restrict the lookup to PaaSTA-managed pods without requiring an

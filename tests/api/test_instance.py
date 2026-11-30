@@ -1085,3 +1085,27 @@ class TestStreamKubeLogResponse:
 
         response.release_conn.assert_called_once()
         response.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "invalid_name",
+    [
+        "foo,status.phase=Running",
+        "foo=bar",
+        "foo/bar",
+        "Foo",
+        "foo_bar",
+        "-foo",
+        "foo-",
+        "",
+    ],
+)
+def test_find_pods_by_name_rejects_field_selector_injection(invalid_name):
+    with mock.patch(
+        "paasta_tools.api.views.instance.settings", autospec=True
+    ) as mock_settings:
+        mock_settings.kubernetes_client = mock.Mock()
+        with pytest.raises(ApiFailure) as excinfo:
+            instance._find_pods_by_name(invalid_name)
+    assert excinfo.value.err == 400
+    mock_settings.kubernetes_client.core.list_pod_for_all_namespaces.assert_not_called()

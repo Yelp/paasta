@@ -1665,10 +1665,17 @@ class ServiceApi(object):
                 'enum': [
                 ],
                 'validation': [
+                    'pod_name',
                 ]
             },
             root_map={
                 'validations': {
+                    ('pod_name',): {
+
+                        'regex': {
+                            'pattern': r'^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$',  # noqa: E501
+                        },
+                    },
                 },
                 'allowed_values': {
                 },
@@ -1943,10 +1950,17 @@ class ServiceApi(object):
                 'enum': [
                 ],
                 'validation': [
+                    'pod_name',
                 ]
             },
             root_map={
                 'validations': {
+                    ('pod_name',): {
+
+                        'regex': {
+                            'pattern': r'^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$',  # noqa: E501
+                        },
+                    },
                 },
                 'allowed_values': {
                 },
