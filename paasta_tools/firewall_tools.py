@@ -12,7 +12,6 @@
 # limitations under the License.
 import ipaddress
 from typing import List
-from typing import Literal
 from typing import cast
 
 from kubernetes.client import V1IPBlock
@@ -24,8 +23,9 @@ from kubernetes.client import V1NetworkPolicyPeer
 from kubernetes.client import V1NetworkPolicyPort
 from kubernetes.client import V1NetworkPolicySpec
 from kubernetes.client import V1ObjectMeta
-from mypy_extensions import TypedDict
 
+from paasta_tools.kubernetes_tools import FirewallConfigDict
+from paasta_tools.kubernetes_tools import FirewallRuleDict
 from paasta_tools.kubernetes_tools import InvalidKubernetesConfig
 from paasta_tools.kubernetes_tools import KubeClient
 from paasta_tools.kubernetes_tools import get_kubernetes_app_name
@@ -34,23 +34,6 @@ FIREWALL_RULE_KEYS = {
     "egress": ("to_cidrs"),
     "ingress": ("from_cidrs"),
 }
-
-
-class FirewallPortDict(TypedDict, total=False):
-    protocol: Literal["TCP", "UDP", "SCTP"]
-    port: int
-    endPort: int
-
-
-class FirewallRuleDict(TypedDict, total=False):
-    to_cidrs: List[str]
-    from_cidrs: List[str]
-    ports: List[FirewallPortDict]
-
-
-class FirewallConfigDict(TypedDict, total=False):
-    egress: List[FirewallRuleDict]
-    ingress: List[FirewallRuleDict]
 
 
 def network_policy_for_service_instance(
@@ -124,13 +107,14 @@ def create_network_policy(
     kube_client: KubeClient,
     network_policy: V1NetworkPolicy,
     namespace: str,
-) -> None:
+) -> V1NetworkPolicy:
     """
     Create k8s NetworkPolicy in specified namespace.
 
     :param kube_client: k8s client
     :param network_policy: V1NetworkPolicy object to create
     :param namespace: Namespace to create NetworkPolicy in
+    :return: The created NetworkPolicy
     """
     return kube_client.networking.create_namespaced_network_policy(
         namespace=namespace, body=network_policy

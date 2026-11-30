@@ -459,10 +459,28 @@ class NodeSelectorsPreferredConfigDict(TypedDict):
     preferences: Dict[str, NodeSelectorConfig]
 
 
+class FirewallPortDict(TypedDict, total=False):
+    protocol: Literal["TCP", "UDP", "SCTP"]
+    port: int
+    endPort: int
+
+
+class FirewallRuleDict(TypedDict, total=False):
+    to_cidrs: List[str]
+    from_cidrs: List[str]
+    ports: List[FirewallPortDict]
+
+
+class FirewallConfigDict(TypedDict, total=False):
+    egress: List[FirewallRuleDict]
+    ingress: List[FirewallRuleDict]
+
+
 class KubernetesDeploymentConfigDict(LongRunningServiceConfigDict, total=False):
     bounce_method: str
     bounce_health_params: Dict[str, Any]
     service_account_name: str
+    firewall: FirewallConfigDict
     sidecar_resource_requirements: Dict[str, SidecarResourceRequirements]
     lifecycle: KubeLifecycleDict
     anti_affinity: Union[KubeAffinityCondition, List[KubeAffinityCondition]]
@@ -2357,6 +2375,9 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
 
     def get_kubernetes_service_account_name(self) -> Optional[str]:
         return self.config_dict.get("service_account_name", None)
+
+    def get_firewall_config(self) -> Optional[FirewallConfigDict]:
+        return self.config_dict.get("firewall", None)
 
     def is_istio_sidecar_injection_enabled(self) -> bool:
         return self.config_dict.get("is_istio_sidecar_injection_enabled", False)
