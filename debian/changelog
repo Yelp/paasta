@@ -1,3 +1,12 @@
+paasta-tools (1.66.4) jammy; urgency=medium
+
+  * 1.66.4 tagged with 'make release'
+    Commit: Merge pull request #4425 from Yelp/u/sidtuladhar/PAASTA-
+    18960/remove-uwsgi-autoscaling  Remove uwsgi, uwsgi-v2 and gunicorn
+    autoscaling providers
+
+ -- Sid Tuladhar <sidtuladhar@yelp.com>  Mon, 30 Nov 2026 08:12:29 -0800
+
 paasta-tools (1.66.3) jammy; urgency=medium
 
   * 1.66.3 tagged with 'make release'
