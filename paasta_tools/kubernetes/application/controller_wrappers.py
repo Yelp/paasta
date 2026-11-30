@@ -1,8 +1,10 @@
 import logging
 from abc import ABC
 from abc import abstractmethod
+from typing import List
 from typing import Optional
 from typing import Union
+from typing import cast
 
 from kubernetes.client import V1DeleteOptions
 from kubernetes.client import V1Deployment
@@ -16,6 +18,7 @@ from paasta_tools.autoscaling.autoscaling_service_lib import autoscaling_is_paus
 from paasta_tools.eks_tools import load_eks_service_config_no_cache
 from paasta_tools.firewall_tools import create_network_policy
 from paasta_tools.firewall_tools import network_policy_for_service_instance
+from paasta_tools.kubernetes_tools import FirewallRuleDict
 from paasta_tools.kubernetes_tools import HpaOverride
 from paasta_tools.kubernetes_tools import KubeClient
 from paasta_tools.kubernetes_tools import KubeDeployment
@@ -278,8 +281,14 @@ class Application(ABC):
             instance=self.kube_deployment.instance,
             namespace=namespace,
             firewall_config=firewall_config,
-            baseline_egress=system_paasta_config.get_network_policy_baseline_egress(),
-            baseline_ingress=system_paasta_config.get_network_policy_baseline_ingress(),
+            baseline_egress=cast(
+                List[FirewallRuleDict],
+                system_paasta_config.get_network_policy_baseline_egress(),
+            ),
+            baseline_ingress=cast(
+                List[FirewallRuleDict],
+                system_paasta_config.get_network_policy_baseline_ingress(),
+            ),
         )
         try:
             existing_policy = kube_client.networking.read_namespaced_network_policy(
