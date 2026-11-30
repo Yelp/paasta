@@ -1,3 +1,11 @@
+paasta-tools (1.66.3) jammy; urgency=medium
+
+  * 1.66.3 tagged with 'make release'
+    Commit: Merge pull request #4427 from Yelp/oshun/COMPINFRA-6304-
+    Remove-non-EKS-branches  Removed the non-eks branches
+
+ -- Ilkin Mammadzada <ilkinmammadzada@yelp.com>  Mon, 30 Nov 2026 03:13:30 -0800
+
 paasta-tools (1.66.2) jammy; urgency=medium
 
   * 1.66.2 tagged with 'make release'
