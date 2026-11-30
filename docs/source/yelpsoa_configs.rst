@@ -1012,25 +1012,24 @@ Routing and Reliability
    in seconds, defaults to 60.
  * ``lb_policy``: Envoy `lb_policy <https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/cluster/v3/cluster.proto#envoy-v3-api-enum-config-cluster-v3-cluster-lbpolicy>`_
     Defaults to `"ROUND_ROBIN"`.
- * ``hash_policy``: Selects which request header Envoy hashes on to pick an
-   upstream host, so requests with the same hash key consistently go to the
-   same host. Requires ``lb_policy`` to be ``RING_HASH`` or ``MAGLEV``.
+ * ``path_hash``: Hashes on part of the request path to pick an upstream host,
+   so requests whose paths share a hash key consistently go to the same host.
+   Requires ``lb_policy`` to be ``RING_HASH`` or ``MAGLEV``.
    Translated into an Envoy route `hash_policy
-   <https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/route/v3/route_components.proto#envoy-v3-api-msg-config-route-v3-routeaction-hashpolicy>`_.
+   <https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/route/v3/route_components.proto#envoy-v3-api-msg-config-route-v3-routeaction-hashpolicy>`_
+   on the ``:path`` header.
 
-   * ``header`` (required): Name of the request header to hash on, e.g.
-     ``x-user-id`` or ``:path``.
-   * ``regex`` (optional): An `RE2 <https://github.com/google/re2/wiki/Syntax>`_
-     regex; only the selected capture group is hashed. Anchor it with ``^...$``
-     so it matches the whole value, or unmatched parts stay in the hash key.
-   * ``capture_group`` (optional, requires ``regex``): Which capture group
-     (``1``-``9``) to hash on. Defaults to ``1``.
+   * ``regex`` (required): An `RE2 <https://github.com/google/re2/wiki/Syntax>`_
+     regex matched against the path; only the selected capture group is hashed.
+     Anchor it with ``^...$`` so it matches the whole path, or unmatched parts
+     stay in the hash key.
+   * ``capture_group`` (optional): Which capture group (``1``-``9``) to hash on.
+     Defaults to ``1``.
 
    Example (hash on the application ID in the path)::
 
      lb_policy: RING_HASH
-     hash_policy:
-       header: ":path"
+     path_hash:
        regex: "^/(?:history|api/v1/applications)/([^/?]+).*$"
        capture_group: 1
 

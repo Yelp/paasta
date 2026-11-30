@@ -1123,37 +1123,37 @@ def test_rollback_validate_schema_invalid(mock_content, capsys):
 
 
 @pytest.mark.parametrize(
-    "lb_policy, hash_policy, expected",
+    "lb_policy, path_hash, expected",
     (
-        ("RING_HASH", "{header: x-user-id}", True),
-        ("MAGLEV", "{header: x-user-id}", True),
         (
             "RING_HASH",
-            """{header: ":path", regex: "^/(?:history|api/v1/applications)/([^/?]+).*$"}""",
+            """{regex: "^/(?:history|api/v1/applications)/([^/?]+).*$"}""",
             True,
         ),
-        ("RING_HASH", "{header: ':path', regex: '^/(a)/(b)$', capture_group: 2}", True),
+        (
+            "MAGLEV",
+            """{regex: "^/(?:history|api/v1/applications)/([^/?]+).*$", capture_group: 1}""",
+            True,
+        ),
+        ("RING_HASH", "{regex: '^/(a)/(b)$', capture_group: 2}", True),
         ("RING_HASH", "{}", False),
-        ("RING_HASH", "{header: ''}", False),
-        ("RING_HASH", "{header: x, regex: ''}", False),
-        ("RING_HASH", "{header: x, capture_group: 1}", False),
-        ("RING_HASH", "{header: x, regex: a, capture_group: 0}", False),
-        ("RING_HASH", "{header: x, regex: a, capture_group: 10}", False),
-        ("RING_HASH", "{header: x, regex: a, capture_group: '1'}", False),
-        ("RING_HASH", "{header: x, substitution: b}", False),
-        ("RING_HASH", "[{header: x}]", False),
-        ("ROUND_ROBIN", "{header: x-user-id}", False),
-        (None, "{header: x-user-id}", False),
+        ("RING_HASH", "{regex: ''}", False),
+        ("RING_HASH", "{capture_group: 1}", False),
+        ("RING_HASH", "{regex: a, capture_group: 0}", False),
+        ("RING_HASH", "{regex: a, capture_group: 10}", False),
+        ("RING_HASH", "{regex: a, capture_group: '1'}", False),
+        ("RING_HASH", "{regex: a, header: x}", False),
+        ("RING_HASH", "[{regex: a}]", False),
+        ("ROUND_ROBIN", "{regex: a}", False),
+        (None, "{regex: a}", False),
     ),
 )
-def test_smartstack_validate_schema_hash_policy(
-    lb_policy, hash_policy, expected, capsys
-):
+def test_smartstack_validate_schema_path_hash(lb_policy, path_hash, expected, capsys):
     mock_content = (
         "main:\n"
         "  proxy_port: 20000\n"
         + (f"  lb_policy: {lb_policy}\n" if lb_policy else "")
-        + f"  hash_policy: {hash_policy}\n"
+        + f"  path_hash: {path_hash}\n"
     )
     with mock.patch(
         "paasta_tools.cli.cmds.validate.get_file_contents",
