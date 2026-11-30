@@ -83,6 +83,7 @@ from mypy_extensions import TypedDict
 from service_configuration_lib import read_service_configuration
 
 import paasta_tools.cli.fsm
+from paasta.paasta_tools.kubernetes_tools import FirewallRuleDict
 from paasta_tools import yaml_tools as yaml
 
 # DO NOT CHANGE SPACER, UNLESS YOU'RE PREPARED TO CHANGE ALL INSTANCES
@@ -2641,10 +2642,10 @@ class SystemPaastaConfig:
     def get_pdb_max_unavailable(self) -> Union[str, int]:
         return self.config_dict.get("pdb_max_unavailable", 0)
 
-    def get_network_policy_baseline_egress(self) -> List[Dict]:
+    def get_network_policy_baseline_egress(self) -> List[FirewallRuleDict]:
         return self.config_dict.get("network_policy_baseline_egress", [])
 
-    def get_network_policy_baseline_ingress(self) -> List[Dict]:
+    def get_network_policy_baseline_ingress(self) -> List[FirewallRuleDict]:
         return self.config_dict.get("network_policy_baseline_ingress", [])
 
     def get_pod_defaults(self) -> Dict[str, Any]:
