@@ -146,7 +146,7 @@ OVERRIDE_SINGLE_REPLICA_ACK_PATTERN = (
 OVERRIDE_CPU_BURST_ACK_PATTERN = r"#\s*override-cpu-burst\s+\(.+[A-Z]+-[0-9]+.+\)"
 
 # we expect a comment that starts with # override-
-OVERRIDE_POOL_CPU_LIMIT_PATTERN = r"#\s*override-"
+OVERRIDE_POOL_LIMIT_PATTERN = r"#\s*override-"
 
 # for now, double the autotune cap to give people the benefit of the doubt
 # if we see that people are still misusing this configuration, we can lower
@@ -917,6 +917,21 @@ def validate_min_max_instances(service_path):
     return returncode
 
 
+def _pool_limit_is_overridden(instance_config: EksDeploymentConfig, key: str) -> bool:
+    """Whether the instance's yelpsoa config has an # override- comment next to key."""
+    config = get_config_file_dict(
+        instance_config.get_config_path(),
+        use_ruamel=True,
+    )
+    comment = _get_comments_for_key(
+        data=config[instance_config.get_instance()],
+        key=key,
+    )
+    return comment is not None and bool(
+        re.search(pattern=OVERRIDE_POOL_LIMIT_PATTERN, string=comment)
+    )
+
+
 def validate_pool_limits(service_path: str) -> bool:
     """
     Validate that services in specific pools won't exceed per-node capacities.
@@ -957,23 +972,10 @@ def validate_pool_limits(service_path: str) -> bool:
             cpu = instance_config.get_cpus()
             if cpu < pool_limits["max_cpus"]:
                 continue
-
-            instance = instance_config.get_instance()
-            config = get_config_file_dict(
-                instance_config.get_config_path(),
-                use_ruamel=True,
-            )
-            cpu_comment = _get_comments_for_key(
-                data=config[instance],
-                key="cpus",
-            )
-
-            if cpu_comment is not None and re.search(
-                pattern=OVERRIDE_POOL_CPU_LIMIT_PATTERN,
-                string=cpu_comment,
-            ):
+            if _pool_limit_is_overridden(instance_config, key="cpus"):
                 continue
 
+            instance = instance_config.get_instance()
             returncode = False
             print(
                 failure(
