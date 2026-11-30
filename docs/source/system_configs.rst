@@ -134,4 +134,4 @@ These are the keys that may exist in system configs:
     * ``max_cpus``: The CPU limit, in cores.
     * ``max_mem``: The memory limit, in MiB.
 
-    Example: ``"pool_limits": {"uswest1-prod": {"default": {"max_cpus": 29.5, "max_mem": 240000}}}``
+    Example: ``"pool_limits": {"pnw-prod": {"default": {"max_cpus": 29.5, "max_mem": 240000}}}``
