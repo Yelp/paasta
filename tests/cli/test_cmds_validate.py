@@ -1123,29 +1123,37 @@ def test_rollback_validate_schema_invalid(mock_content, capsys):
 
 
 @pytest.mark.parametrize(
-    "hash_policy, expected",
+    "lb_policy, hash_policy, expected",
     (
-        ("[{header: {header_name: x-user-id}}]", True),
+        ("RING_HASH", "{header: x-user-id}", True),
+        ("MAGLEV", "{header: x-user-id}", True),
         (
-            """[{header: {header_name: ":path", regex_rewrite: {"""
-            """pattern: {regex: "^/(?:history|api/v1/applications)/([^/?]+).*$"}, """
-            """substitution: "\\\\1"}}}]""",
+            "RING_HASH",
+            """{header: ":path", regex: "^/(?:history|api/v1/applications)/([^/?]+).*$"}""",
             True,
         ),
-        ("[{header: {}}]", False),
-        ("[{header: {header_name: ''}}]", False),
-        ("[{header: {header_name: x, extra: true}}]", False),
-        ("[{cookie: {name: foo}}]", False),
-        ("[{header: {header_name: x, regex_rewrite: {pattern: {regex: a}}}}]", False),
-        ("[{header: {header_name: x, regex_rewrite: {substitution: b}}}]", False),
+        ("RING_HASH", "{header: ':path', regex: '^/(a)/(b)$', capture_group: 2}", True),
+        ("RING_HASH", "{}", False),
+        ("RING_HASH", "{header: ''}", False),
+        ("RING_HASH", "{header: x, regex: ''}", False),
+        ("RING_HASH", "{header: x, capture_group: 1}", False),
+        ("RING_HASH", "{header: x, regex: a, capture_group: 0}", False),
+        ("RING_HASH", "{header: x, regex: a, capture_group: 10}", False),
+        ("RING_HASH", "{header: x, regex: a, capture_group: '1'}", False),
+        ("RING_HASH", "{header: x, substitution: b}", False),
+        ("RING_HASH", "[{header: x}]", False),
+        ("ROUND_ROBIN", "{header: x-user-id}", False),
+        (None, "{header: x-user-id}", False),
     ),
 )
-def test_smartstack_validate_schema_hash_policy(hash_policy, expected, capsys):
+def test_smartstack_validate_schema_hash_policy(
+    lb_policy, hash_policy, expected, capsys
+):
     mock_content = (
         "main:\n"
         "  proxy_port: 20000\n"
-        "  lb_policy: RING_HASH\n"
-        f"  hash_policy: {hash_policy}\n"
+        + (f"  lb_policy: {lb_policy}\n" if lb_policy else "")
+        + f"  hash_policy: {hash_policy}\n"
     )
     with mock.patch(
         "paasta_tools.cli.cmds.validate.get_file_contents",

@@ -1012,6 +1012,30 @@ Routing and Reliability
    in seconds, defaults to 60.
  * ``lb_policy``: Envoy `lb_policy <https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/cluster/v3/cluster.proto#envoy-v3-api-enum-config-cluster-v3-cluster-lbpolicy>`_
     Defaults to `"ROUND_ROBIN"`.
+ * ``hash_policy``: Selects which request header Envoy hashes on to pick an
+   upstream host, so requests with the same hash key consistently go to the
+   same host. Requires ``lb_policy`` to be ``RING_HASH`` or ``MAGLEV``.
+   Translated into an Envoy route `hash_policy
+   <https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/route/v3/route_components.proto#envoy-v3-api-msg-config-route-v3-routeaction-hashpolicy>`_.
+
+   * ``header`` (required): Name of the request header to hash on, e.g.
+     ``x-user-id`` or ``:path``.
+   * ``regex`` (optional): An `RE2 <https://github.com/google/re2/wiki/Syntax>`_
+     regex; only the selected capture group is hashed. Anchor it with ``^...$``
+     so it matches the whole value, or unmatched parts stay in the hash key.
+   * ``capture_group`` (optional, requires ``regex``): Which capture group
+     (``1``-``9``) to hash on. Defaults to ``1``.
+
+   Example (hash on the application ID in the path)::
+
+     lb_policy: RING_HASH
+     hash_policy:
+       header: ":path"
+       regex: "^/(?:history|api/v1/applications)/([^/?]+).*$"
+       capture_group: 1
+
+   With this config, ``/api/v1/applications/abc123/details?x=y`` is hashed as
+   ``abc123``.
  * ``endpoint_timeouts``: Allows you to specify non-default server timeouts for
    specific endpoints. This is useful for when there is a long running endpoint
    that requires a large timeout value but you would like to keep the default

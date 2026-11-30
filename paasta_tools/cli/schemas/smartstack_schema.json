@@ -138,55 +138,31 @@
                 ]
             },
             "hash_policy": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "header": {
-                            "type": "object",
-                            "properties": {
-                                "header_name": {
-                                    "type": "string",
-                                    "minLength": 1
-                                },
-                                "regex_rewrite": {
-                                    "type": "object",
-                                    "properties": {
-                                        "pattern": {
-                                            "type": "object",
-                                            "properties": {
-                                                "regex": {
-                                                    "type": "string",
-                                                    "minLength": 1
-                                                }
-                                            },
-                                            "required": [
-                                                "regex"
-                                            ],
-                                            "additionalProperties": false
-                                        },
-                                        "substitution": {
-                                            "type": "string"
-                                        }
-                                    },
-                                    "required": [
-                                        "pattern",
-                                        "substitution"
-                                    ],
-                                    "additionalProperties": false
-                                }
-                            },
-                            "required": [
-                                "header_name"
-                            ],
-                            "additionalProperties": false
-                        }
+                "type": "object",
+                "properties": {
+                    "header": {
+                        "type": "string",
+                        "minLength": 1
                     },
-                    "required": [
-                        "header"
-                    ],
-                    "additionalProperties": false
-                }
+                    "regex": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "capture_group": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9
+                    }
+                },
+                "required": [
+                    "header"
+                ],
+                "dependencies": {
+                    "capture_group": [
+                        "regex"
+                    ]
+                },
+                "additionalProperties": false
             },
             "choice_count": {
                 "type": "integer",
@@ -401,6 +377,21 @@
         "required": [
             "proxy_port"
         ],
+        "dependencies": {
+            "hash_policy": {
+                "properties": {
+                    "lb_policy": {
+                        "enum": [
+                            "RING_HASH",
+                            "MAGLEV"
+                        ]
+                    }
+                },
+                "required": [
+                    "lb_policy"
+                ]
+            }
+        },
         "additionalProperties": false
     }
 }
