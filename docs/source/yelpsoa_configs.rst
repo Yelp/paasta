@@ -1026,44 +1026,23 @@ Routing and Reliability
    in seconds, defaults to 60.
  * ``lb_policy``: Envoy `lb_policy <https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/cluster/v3/cluster.proto#envoy-v3-api-enum-config-cluster-v3-cluster-lbpolicy>`_
     Defaults to `"ROUND_ROBIN"`.
- * ``hash_header``: The request header whose value is hashed to pick an
-   upstream host, so requests with the same hash key consistently go to the
-   same host. Requires ``lb_policy`` to be ``RING_HASH`` or ``MAGLEV``.
-   Translated into an Envoy route `hash_policy
+ * ``hash_header``: The name of the request header whose value is hashed to
+   pick an upstream host, so requests with the same header value consistently
+   go to the same host. Requires ``lb_policy`` to be ``RING_HASH`` or
+   ``MAGLEV``. Translated into an Envoy route `hash_policy
    <https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/route/v3/route_components.proto#envoy-v3-api-msg-config-route-v3-routeaction-hashpolicy>`_
-   on the given header.
+   on the given header. Pseudo-headers such as ``:path`` and ``:authority``
+   can also be used.
 
    If ``lb_policy`` is ``RING_HASH`` or ``MAGLEV`` and ``hash_header`` is not
    set, the ``hash_key_header`` header is hashed by default. Setting
    ``hash_header`` replaces this default. Requests without the hashed header are
    sent to a random host.
 
-   * ``name`` (required): The header name to hash on, e.g. ``x-user-id``.
-     Pseudo-headers such as ``:path`` and ``:authority`` can also be used.
-   * ``regex`` (optional): An `RE2 <https://github.com/google/re2/wiki/Syntax>`_
-     regex matched against the header value; only the selected capture group
-     is hashed. Anchor it with ``^...$`` so it matches the whole value, or
-     unmatched parts stay in the hash key. If the regex does not match, the
-     full header value is hashed.
-   * ``capture_group`` (optional): Which capture group (``1``-``9``) to hash on.
-     Requires ``regex``. Defaults to ``1``.
-
-   Example (hash on a header)::
+   Example::
 
      lb_policy: RING_HASH
-     hash_header:
-       name: x-user-id
-
-   Example (hash on the application ID in the path)::
-
-     lb_policy: RING_HASH
-     hash_header:
-       name: ":path"
-       regex: "^/(?:history|api/v1/applications)/([^/?]+).*$"
-       capture_group: 1
-
-   With this config, ``/api/v1/applications/abc123/details?x=y`` is hashed as
-   ``abc123``.
+     hash_header: x-user-id
  * ``endpoint_timeouts``: Allows you to specify non-default server timeouts for
    specific endpoints. This is useful for when there is a long running endpoint
    that requires a large timeout value but you would like to keep the default

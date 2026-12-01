@@ -138,31 +138,8 @@
                 ]
             },
             "hash_header": {
-                "type": "object",
-                "properties": {
-                    "name": {
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    "regex": {
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    "capture_group": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 9
-                    }
-                },
-                "required": [
-                    "name"
-                ],
-                "dependencies": {
-                    "capture_group": [
-                        "regex"
-                    ]
-                },
-                "additionalProperties": false
+                "type": "string",
+                "minLength": 1
             },
             "choice_count": {
                 "type": "integer",
