@@ -1,3 +1,43 @@
+paasta-tools (1.66.4) jammy; urgency=medium
+
+  * 1.66.4 tagged with 'make release'
+    Commit: Merge pull request #4425 from Yelp/u/sidtuladhar/PAASTA-
+    18960/remove-uwsgi-autoscaling  Remove uwsgi, uwsgi-v2 and gunicorn
+    autoscaling providers
+
+ -- Sid Tuladhar <sidtuladhar@yelp.com>  Mon, 30 Nov 2026 08:12:29 -0800
+
+paasta-tools (1.66.3) jammy; urgency=medium
+
+  * 1.66.3 tagged with 'make release'
+    Commit: Merge pull request #4427 from Yelp/oshun/COMPINFRA-6304-
+    Remove-non-EKS-branches  Removed the non-eks branches
+
+ -- Ilkin Mammadzada <ilkinmammadzada@yelp.com>  Mon, 30 Nov 2026 03:13:30 -0800
+
+paasta-tools (1.66.2) jammy; urgency=medium
+
+  * 1.66.2 tagged with 'make release'
+    Commit: fix aactivator link
+
+ -- Matteo Piano <mpiano@yelp.com>  Fri, 20 Nov 2026 04:56:48 -0800
+
+paasta-tools (1.66.1) jammy; urgency=medium
+
+  * 1.66.1 tagged with 'make release'
+    Commit: Actually handle multiple rollback reasons happening
+    concurrently (#4415)  This does a couple things that I noticed
+    during testing or that I wanted to fix as part of this effort: *
+    fixes some wording shenanigans (e.g., makes it clear that things are
+    still happening or have already happened when clicking the slack
+    buttons) * handles any of SLO/AlertManager/crashloop rollbacks
+    happening without losing track of "em   * and also handles
+    enabling/disabling them correctly from Slack * fixes some potential
+    race condition with the timers (e.g., certing while a rollback is
+    just now being triggered)
+
+ -- Luis Perez <luisp@yelp.com>  Thu, 19 Nov 2026 08:35:19 -0800
+
 paasta-tools (1.66.0) jammy; urgency=medium
 
   * 1.66.0 tagged with 'make release'

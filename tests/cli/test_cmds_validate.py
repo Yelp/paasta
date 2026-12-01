@@ -58,8 +58,6 @@ from paasta_tools.eks_tools import EksDeploymentConfig
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_ACTIVE_REQUESTS
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_CPU
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_MEMORY
-from paasta_tools.long_running_service_tools import METRICS_PROVIDER_UWSGI
-from paasta_tools.long_running_service_tools import METRICS_PROVIDER_UWSGI_V2
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_WORKER_LOAD
 from paasta_tools.long_running_service_tools import LongRunningServiceConfig
 from paasta_tools.utils import SystemPaastaConfig
@@ -1431,23 +1429,11 @@ def test_check_secrets_for_instance_missing_secret(
     "autoscaling_config,registrations,instance_type,expected",
     [
         (
-            {"metrics_providers": [{"type": METRICS_PROVIDER_UWSGI, "setpoint": 0.55}]},
-            [],
-            "eks",
-            True,
-        ),
-        (
             {
                 "metrics_providers": [
-                    {"type": METRICS_PROVIDER_UWSGI_V2, "setpoint": 0.55}
+                    {"type": METRICS_PROVIDER_WORKER_LOAD, "setpoint": 0.55}
                 ]
             },
-            [],
-            "eks",
-            True,
-        ),
-        (
-            {"metrics_providers": [{"type": METRICS_PROVIDER_UWSGI, "setpoint": 0.55}]},
             [],
             "kubernetes",
             True,
@@ -1455,7 +1441,7 @@ def test_check_secrets_for_instance_missing_secret(
         (
             {
                 "metrics_providers": [
-                    {"type": METRICS_PROVIDER_UWSGI, "setpoint": 0.55},
+                    {"type": METRICS_PROVIDER_WORKER_LOAD, "setpoint": 0.55},
                     {"type": METRICS_PROVIDER_CPU, "decision_policy": "bespoke"},
                 ]
             },
@@ -1466,8 +1452,8 @@ def test_check_secrets_for_instance_missing_secret(
         (
             {
                 "metrics_providers": [
-                    {"type": METRICS_PROVIDER_UWSGI, "setpoint": 0.55},
-                    {"type": METRICS_PROVIDER_UWSGI, "setpoint": 0.35},
+                    {"type": METRICS_PROVIDER_WORKER_LOAD, "setpoint": 0.55},
+                    {"type": METRICS_PROVIDER_WORKER_LOAD, "setpoint": 0.35},
                 ]
             },
             [],
@@ -1545,7 +1531,7 @@ def test_check_secrets_for_instance_missing_secret(
             {
                 "metrics_providers": [
                     {"type": METRICS_PROVIDER_MEMORY, "setpoint": 0.8},
-                    {"type": METRICS_PROVIDER_UWSGI, "setpoint": 0.55},
+                    {"type": METRICS_PROVIDER_WORKER_LOAD, "setpoint": 0.55},
                 ]
             },
             [],
@@ -1625,7 +1611,7 @@ def test_validate_cpu_autotune_override(
 ):
     metrics_providers = [
         {"type": METRICS_PROVIDER_CPU, "setpoint": 0.8},
-        {"type": METRICS_PROVIDER_UWSGI, "setpoint": 0.4},
+        {"type": METRICS_PROVIDER_WORKER_LOAD, "setpoint": 0.4},
     ]
 
     mock_path_to_soa_dir_service.return_value = ("fake_soa_dir", "fake_service")
@@ -2361,3 +2347,31 @@ def test_validate_pool_limits_passes_for_unconfigured_pool(
     ]
 
     assert validate_pool_limits("fake-service-path") is True
+
+
+@pytest.mark.parametrize(
+    "value,valid",
+    [("true", True), ("false", True), ("nope", False)],
+)
+@pytest.mark.parametrize("file_type", ["eks", "service"])
+def test_bounce_on_datastore_credentials_change_schema_validation(
+    value, valid, file_type, capsys
+):
+    if file_type == "eks":
+        content = f"""
+test_instance:
+  bounce_on_datastore_credentials_change: {value}
+"""
+    else:
+        content = f"""
+description: test service
+external_link: https://example.com
+bounce_on_datastore_credentials_change: {value}
+"""
+    with patch(
+        "paasta_tools.cli.cmds.validate.get_file_contents", autospec=True
+    ) as mock_get_file_contents:
+        mock_get_file_contents.return_value = content
+        assert validate_schema("unused_service_path.yaml", file_type) is valid
+        output, _ = capsys.readouterr()
+        assert (SCHEMA_VALID if valid else SCHEMA_INVALID) in output
