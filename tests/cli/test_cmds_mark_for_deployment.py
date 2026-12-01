@@ -120,7 +120,6 @@ class FakeArgs:
     auto_abandon_delay = 1.0
     auto_rollback_delay = 1.0
     authors = None
-    triggered_by = None
     warn = 17
     polling_interval = None
     diagnosis_interval = None
@@ -2233,46 +2232,45 @@ def test_MarkForDeployProcess_deploys_when_recording_fails():
     assert mfdp.state == "_begin"
 
 
-def make_dm_process(authors, triggered_by=None, link="https://slack/thread"):
+def make_dm_process(authors, link="https://slack/thread"):
     """A stand-in for MarkForDeploymentProcess wired to the real DM methods."""
     mfdp_cls = mark_for_deployment.MarkForDeploymentProcess
     fake = MagicMock()
     fake.authors = authors
-    fake.triggered_by = triggered_by
     fake.service = "service"
     fake.deploy_group = "prod.non_canary"
     fake.deployment_version = DeploymentVersion(sha="a" * 40, image_version=None)
     fake.old_deployment_version = DeploymentVersion(sha="b" * 40, image_version=None)
     fake.get_thread_link.return_value = link
-    fake.get_rollback_dm_text.side_effect = (
-        lambda **kwargs: mfdp_cls.get_rollback_dm_text(fake, **kwargs)
-    )
+    fake.get_rollback_dm_text.side_effect = lambda: mfdp_cls.get_rollback_dm_text(fake)
     return fake
 
 
 def dm_messages(fake):
-    """The {username: text} dict passed to dm_users."""
-    fake.dm_users.assert_called_once()
-    return fake.dm_users.call_args.args[0]
+    """The {username: text} of every send_dm call."""
+    return {call.args[0]: call.args[1] for call in fake.send_dm.call_args_list}
 
 
 def test_dm_authors_about_rollback_dms_each_author():
     fake = make_dm_process(authors=["bravo", "alpha"])
 
-    mark_for_deployment.MarkForDeploymentProcess.dm_authors_about_rollback(fake)
+    mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
 
     messages = dm_messages(fake)
     assert sorted(messages) == ["alpha", "bravo"]
     text = messages["alpha"]
+    assert text == messages["bravo"]
+    assert "You are listed as an author of this deploy." in text
+    assert "You may not be in this service's deploy channel." in text
     assert "`service` is being rolled back in `prod.non_canary`" in text
     assert "Rolling back to `bbbbbbbb` from `aaaaaaaa`" in text
-    assert "Deploy thread: https://slack/thread" in text
+    assert "Follow this link to the Deploy thread: https://slack/thread" in text
 
 
 def test_dm_authors_about_rollback_dms_duplicate_authors_once():
     fake = make_dm_process(authors=["alpha", "alpha"])
 
-    mark_for_deployment.MarkForDeploymentProcess.dm_authors_about_rollback(fake)
+    mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
 
     assert list(dm_messages(fake)) == ["alpha"]
 
@@ -2281,56 +2279,24 @@ def test_dm_authors_about_rollback_dms_duplicate_authors_once():
 def test_dm_authors_about_rollback_without_authors_dms_nobody(authors):
     fake = make_dm_process(authors=authors)
 
-    mark_for_deployment.MarkForDeploymentProcess.dm_authors_about_rollback(fake)
+    mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
 
     assert dm_messages(fake) == {}
-
-
-def test_dm_authors_about_rollback_dms_triggerer_who_is_not_an_author():
-    fake = make_dm_process(authors=["alpha"], triggered_by="delta")
-
-    mark_for_deployment.MarkForDeploymentProcess.dm_authors_about_rollback(fake)
-
-    messages = dm_messages(fake)
-    assert sorted(messages) == ["alpha", "delta"]
-    assert "You are listed as an author of this deploy." in messages["alpha"]
-    assert "You triggered this deploy." not in messages["alpha"]
-    assert "You triggered this deploy." in messages["delta"]
-    assert "You are listed as an author of this deploy." not in messages["delta"]
-
-
-def test_dm_authors_about_rollback_dms_triggerer_without_authors():
-    fake = make_dm_process(authors=None, triggered_by="delta")
-
-    mark_for_deployment.MarkForDeploymentProcess.dm_authors_about_rollback(fake)
-
-    assert list(dm_messages(fake)) == ["delta"]
-
-
-def test_dm_authors_about_rollback_dms_triggerer_who_is_an_author_once():
-    fake = make_dm_process(authors=["bravo", "alpha"], triggered_by="bravo")
-
-    mark_for_deployment.MarkForDeploymentProcess.dm_authors_about_rollback(fake)
-
-    messages = dm_messages(fake)
-    assert sorted(messages) == ["alpha", "bravo"]
-    assert "You triggered this deploy." in messages["bravo"]
-    assert "You are listed as an author of this deploy." in messages["bravo"]
 
 
 def test_dm_authors_about_rollback_omits_thread_link_but_still_dms():
     fake = make_dm_process(authors=["alpha"], link=None)
 
-    mark_for_deployment.MarkForDeploymentProcess.dm_authors_about_rollback(fake)
+    mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
 
     assert "Deploy thread" not in dm_messages(fake)["alpha"]
 
 
 def test_dm_authors_about_rollback_never_raises():
     fake = make_dm_process(authors=["alpha"])
-    fake.dm_users.side_effect = Exception("boom")
+    fake.send_dm.side_effect = Exception("boom")
 
-    mark_for_deployment.MarkForDeploymentProcess.dm_authors_about_rollback(fake)
+    mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
 
 
 def test_on_enter_rolled_back_does_not_dm_authors():
