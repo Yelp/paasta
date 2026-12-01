@@ -137,9 +137,13 @@
                     "CLUSTER_PROVIDED"
                 ]
             },
-            "path_hash": {
+            "hash_header": {
                 "type": "object",
                 "properties": {
+                    "name": {
+                        "type": "string",
+                        "minLength": 1
+                    },
                     "regex": {
                         "type": "string",
                         "minLength": 1
@@ -151,8 +155,13 @@
                     }
                 },
                 "required": [
-                    "regex"
+                    "name"
                 ],
+                "dependencies": {
+                    "capture_group": [
+                        "regex"
+                    ]
+                },
                 "additionalProperties": false
             },
             "choice_count": {
@@ -369,7 +378,7 @@
             "proxy_port"
         ],
         "dependencies": {
-            "path_hash": {
+            "hash_header": {
                 "properties": {
                     "lb_policy": {
                         "enum": [
