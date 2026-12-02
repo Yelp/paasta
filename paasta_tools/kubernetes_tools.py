@@ -30,6 +30,7 @@ from typing import Any
 from typing import Collection
 from typing import Container
 from typing import Dict
+from typing import FrozenSet
 from typing import Iterable
 from typing import List
 from typing import Literal
@@ -237,6 +238,12 @@ POD_EVENT_WINDOW_S = 300
 
 AUTOSCALING_OVERRIDES_CONFIGMAP_NAME = "paasta-autoscaling-overrides"
 AUTOSCALING_OVERRIDES_CONFIGMAP_NAMESPACE = "paasta"
+
+VPA_IN_PLACE_UPDATE_MODE = "InPlaceOrRecreate"
+VPA_RESOURCE_ENV_VARS = {
+    "cpu": "PAASTA_RESOURCE_CPUS",
+    "memory": "PAASTA_RESOURCE_MEM",
+}
 
 TEMPLATEABLE_PROVIDERS = {
     METRICS_PROVIDER_PISCINA,
@@ -2261,7 +2268,9 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
         )
         return complete_config
 
-    def format_kubernetes_app(self) -> Union[V1Deployment, V1StatefulSet]:
+    def format_kubernetes_app(
+        self, vpa_spec: Optional[Mapping[str, Any]] = None
+    ) -> Union[V1Deployment, V1StatefulSet]:
         """Create the configuration that will be passed to the Kubernetes REST API."""
 
         try:
@@ -2327,7 +2336,12 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
 
             # DO NOT ADD LABELS AFTER THIS LINE
             config_hash = get_config_hash(
-                self.sanitize_for_config_hash(complete_config),
+                self.sanitize_for_config_hash(
+                    complete_config,
+                    vpa_controlled_resources=self.get_vpa_controlled_resources(
+                        vpa_spec, kind=complete_config.kind
+                    ),
+                ),
                 force_bounce=self.get_force_bounce(),
             )
             complete_config.metadata.labels["yelp.com/paasta_config_sha"] = config_hash
@@ -2753,8 +2767,32 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
             labels[PAASTA_ATTRIBUTE_PREFIX + "instance"] = condition.get("instance")
         return V1LabelSelector(match_labels=labels) if labels else None
 
+    def get_vpa_controlled_resources(
+        self, vpa_spec: Optional[Mapping[str, Any]], kind: str
+    ) -> FrozenSet[str]:
+        if not vpa_spec or vpa_spec.get("targetRef", {}).get("kind") != kind:
+            return frozenset()
+        update_mode = (vpa_spec.get("updatePolicy") or {}).get("updateMode")
+        if update_mode != VPA_IN_PLACE_UPDATE_MODE:
+            return frozenset()
+
+        policies = {
+            policy.get("containerName"): policy
+            for policy in (vpa_spec.get("resourcePolicy") or {}).get(
+                "containerPolicies", []
+            )
+        }
+        policy = policies.get(self.get_sanitised_instance_name(), policies.get("*", {}))
+        if policy.get("mode", "Auto") == "Off":
+            return frozenset()
+        return frozenset(
+            policy.get("controlledResources", ["cpu", "memory"])
+        ).intersection(VPA_RESOURCE_ENV_VARS)
+
     def sanitize_for_config_hash(
-        self, config: Union[V1Deployment, V1StatefulSet]
+        self,
+        config: Union[V1Deployment, V1StatefulSet],
+        vpa_controlled_resources: Collection[str] = frozenset(),
     ) -> Mapping[str, Any]:
         """Removes some data from config to make it suitable for
         calculation of config hash.
@@ -2798,6 +2836,18 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
                 ]
         except TypeError:  # any of the values can be None
             pass
+
+        if vpa_controlled_resources:
+            env_vars = {VPA_RESOURCE_ENV_VARS[r] for r in vpa_controlled_resources}
+            for container in ahash["spec"]["template"]["spec"]["containers"]:
+                if container["name"] != self.get_sanitised_instance_name():
+                    continue
+                for key in ("requests", "limits"):
+                    for resource in vpa_controlled_resources:
+                        (container["resources"][key] or {}).pop(resource, None)
+                container["env"] = [
+                    e for e in container["env"] if e.get("name") not in env_vars
+                ]
 
         return ahash
 
@@ -4977,6 +5027,25 @@ def get_kubernetes_secret_volumes(
                 ] = secret_contents
 
     return secret_volumes
+
+
+def get_vpa_specs_by_target(
+    kube_client: KubeClient,
+) -> Dict[Tuple[str, str], Mapping[str, Any]]:
+    try:
+        vpas = kube_client.custom.list_cluster_custom_object(
+            group="autoscaling.k8s.io",
+            version="v1",
+            plural="verticalpodautoscalers",
+        )
+    except ApiException as e:
+        if e.status == 404:
+            return {}
+        raise
+    return {
+        (vpa["metadata"]["namespace"], vpa["spec"]["targetRef"]["name"]): vpa["spec"]
+        for vpa in vpas["items"]
+    }
 
 
 def get_namespaced_configmap(
