@@ -26,10 +26,8 @@ import logging
 import sys
 import time
 import traceback
-from typing import Any
 from typing import Dict
 from typing import List
-from typing import Mapping
 from typing import Optional
 from typing import Sequence
 from typing import Tuple
@@ -47,6 +45,8 @@ from paasta_tools.kubernetes_tools import HpaOverride
 from paasta_tools.kubernetes_tools import InvalidKubernetesConfig
 from paasta_tools.kubernetes_tools import KubeClient
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
+from paasta_tools.kubernetes_tools import VpaSpec
+from paasta_tools.kubernetes_tools import VpaSpecs
 from paasta_tools.kubernetes_tools import ensure_namespace
 from paasta_tools.kubernetes_tools import get_namespaced_configmap
 from paasta_tools.kubernetes_tools import get_vpa_specs_by_target
@@ -364,7 +364,7 @@ def setup_kube_deployments(
     metrics_interface: metrics_lib.BaseMetrics = metrics_lib.NoMetrics("paasta"),
     eks: bool = False,
     hpa_overrides: Optional[Dict[str, Dict[str, HpaOverride]]] = None,
-    vpa_specs: Optional[Mapping[Tuple[str, str], Mapping[str, Any]]] = None,
+    vpa_specs: Optional[VpaSpecs] = None,
 ) -> bool:
 
     if not service_instance_configs_list:
@@ -507,7 +507,7 @@ def create_application_object(
     service_instance_config: Union[KubernetesDeploymentConfig, EksDeploymentConfig],
     eks: bool = False,
     hpa_override: Optional[HpaOverride] = None,
-    vpa_spec: Optional[Mapping[str, Any]] = None,
+    vpa_spec: Optional[VpaSpec] = None,
 ) -> Tuple[bool, Optional[Application]]:
     try:
         formatted_application = service_instance_config.format_kubernetes_app(

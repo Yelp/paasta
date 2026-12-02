@@ -1,6 +1,4 @@
-from typing import Any
 from typing import List
-from typing import Mapping
 from typing import Optional
 from typing import Tuple
 from typing import Union
@@ -19,6 +17,7 @@ from paasta_tools.kubernetes_tools import InvalidKubernetesConfig
 from paasta_tools.kubernetes_tools import KubeDeployment
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfigDict
+from paasta_tools.kubernetes_tools import VpaSpec
 from paasta_tools.setup_kubernetes_job import create_application_object
 from paasta_tools.setup_kubernetes_job import get_kubernetes_deployment_config
 from paasta_tools.setup_kubernetes_job import get_service_instances_with_valid_names
@@ -1108,7 +1107,7 @@ def test_setup_kube_deployments_does_git_sha_changes_first():
             service_instance_config: KubernetesDeploymentConfig,
             eks: bool = False,
             hpa_override: Optional[HpaOverride] = None,
-            vpa_spec: Optional[Mapping[str, Any]] = None,
+            vpa_spec: Optional[VpaSpec] = None,
         ):
             if service_instance_config.instance == "garage":
                 return (True, garage_app)

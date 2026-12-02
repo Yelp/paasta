@@ -244,6 +244,8 @@ VPA_RESOURCE_ENV_VARS = {
     "cpu": "PAASTA_RESOURCE_CPUS",
     "memory": "PAASTA_RESOURCE_MEM",
 }
+VpaSpec = Mapping[str, Any]
+VpaSpecs = Mapping[Tuple[str, str], VpaSpec]
 
 TEMPLATEABLE_PROVIDERS = {
     METRICS_PROVIDER_PISCINA,
@@ -2269,7 +2271,7 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
         return complete_config
 
     def format_kubernetes_app(
-        self, vpa_spec: Optional[Mapping[str, Any]] = None
+        self, vpa_spec: Optional[VpaSpec] = None
     ) -> Union[V1Deployment, V1StatefulSet]:
         """Create the configuration that will be passed to the Kubernetes REST API."""
 
@@ -2768,7 +2770,7 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
         return V1LabelSelector(match_labels=labels) if labels else None
 
     def get_vpa_controlled_resources(
-        self, vpa_spec: Optional[Mapping[str, Any]], kind: str
+        self, vpa_spec: Optional[VpaSpec], kind: str
     ) -> FrozenSet[str]:
         if not vpa_spec or vpa_spec.get("targetRef", {}).get("kind") != kind:
             return frozenset()
@@ -5029,9 +5031,7 @@ def get_kubernetes_secret_volumes(
     return secret_volumes
 
 
-def get_vpa_specs_by_target(
-    kube_client: KubeClient,
-) -> Dict[Tuple[str, str], Mapping[str, Any]]:
+def get_vpa_specs_by_target(kube_client: KubeClient) -> VpaSpecs:
     try:
         vpas = kube_client.custom.list_cluster_custom_object(
             group="autoscaling.k8s.io",
