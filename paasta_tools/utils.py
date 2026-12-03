@@ -1961,7 +1961,18 @@ class SystemPaastaConfigDict(TypedDict, total=False):
     default_should_use_uwsgi_exporter: bool
     default_bounce_overprovision_factor: float
     deploy_blacklist: UnsafeDeployBlacklist
+    deployd_default_bounce_deadline: float
+    deployd_instance_type: str
+    deployd_leader_path: str
+    deployd_log_level: str
+    deployd_max_service_instance_failures: int
     deployd_metrics_provider: str
+    deployd_number_workers: int
+    deployd_soa_dir: str
+    deployd_use_zk_queue: bool
+    deployd_worker_failure_backoff_factor: float
+    deployd_worker_max_backoff: float
+    deployd_zk_queue_path: str
     deploy_whitelist: UnsafeDeployWhitelist
     disabled_watchers: List
     dockercfg_location: str
@@ -2421,6 +2432,48 @@ class SystemPaastaConfig:
         if deployd_metrics_provider is not None:
             return deployd_metrics_provider
         return self.config_dict.get("metrics_provider")
+
+    def get_deployd_worker_failure_backoff_factor(self) -> float:
+        """Exponential-backoff factor for a failed reconciliation."""
+        return float(self.config_dict.get("deployd_worker_failure_backoff_factor", 30))
+
+    def get_deployd_worker_max_backoff(self) -> float:
+        """Maximum delay between retries of one service instance."""
+        return float(self.config_dict.get("deployd_worker_max_backoff", 300))
+
+    def get_deployd_max_service_instance_failures(self) -> int:
+        """Number of failed attempts before an entry is left for the SKJ cron."""
+        return int(self.config_dict.get("deployd_max_service_instance_failures", 5))
+
+    def get_deployd_number_workers(self) -> int:
+        """Number of local Kubernetes reconciliation workers on the leader."""
+        return int(self.config_dict.get("deployd_number_workers", 2))
+
+    def get_deployd_default_bounce_deadline(self) -> float:
+        """Default deadline latency budget for newly enqueued changes."""
+        return float(self.config_dict.get("deployd_default_bounce_deadline", 300))
+
+    def get_deployd_log_level(self) -> str:
+        return self.config_dict.get("deployd_log_level", "INFO")
+
+    def get_deployd_use_zk_queue(self) -> bool:
+        """Whether queue entries survive leader/process restarts in ZooKeeper."""
+        return bool(self.config_dict.get("deployd_use_zk_queue", False))
+
+    def get_deployd_zk_queue_path(self) -> str:
+        return self.config_dict.get(
+            "deployd_zk_queue_path", "/paasta-deployd-kubernetes-queue"
+        )
+
+    def get_deployd_leader_path(self) -> str:
+        return self.config_dict.get("deployd_leader_path", "/paasta-deployd-leader")
+
+    def get_deployd_instance_type(self) -> str:
+        """Instance type whose SOA config file the watcher handles."""
+        return self.config_dict.get("deployd_instance_type", "eks")
+
+    def get_deployd_soa_dir(self) -> str:
+        return self.config_dict.get("deployd_soa_dir", DEFAULT_SOA_DIR)
 
     def get_sensu_host(self) -> str:
         """Get the host that we should send sensu events to.

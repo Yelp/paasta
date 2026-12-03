@@ -40,6 +40,7 @@ objgraph
 ply
 progressbar2>=4.3.2
 prometheus-client
+pyinotify
 pyramid-swagger >= 2.3.0
 pyramid>=2.0.2
 pysensu-yelp >= 0.3.4
