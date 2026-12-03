@@ -1120,6 +1120,38 @@ def test_rollback_validate_schema_invalid(mock_content, capsys):
     assert SCHEMA_INVALID in output
 
 
+@pytest.mark.parametrize(
+    "lb_policy, hash_header, expected",
+    (
+        ("RING_HASH", "x-user-id", True),
+        ("RING_HASH", "':authority'", True),
+        ("RING_HASH", "''", False),
+        ("RING_HASH", "1", False),
+        ("RING_HASH", "{name: x-user-id}", False),
+        ("RING_HASH", "[x-user-id]", False),
+        ("ROUND_ROBIN", "x-user-id", False),
+        (None, "x-user-id", False),
+    ),
+)
+def test_smartstack_validate_schema_hash_header(
+    lb_policy, hash_header, expected, capsys
+):
+    mock_content = (
+        "main:\n"
+        "  proxy_port: 20000\n"
+        + (f"  lb_policy: {lb_policy}\n" if lb_policy else "")
+        + f"  hash_header: {hash_header}\n"
+    )
+    with mock.patch(
+        "paasta_tools.cli.cmds.validate.get_file_contents",
+        autospec=True,
+        return_value=mock_content,
+    ):
+        assert validate_schema("smartstack.yaml", "smartstack") == expected
+    output, _ = capsys.readouterr()
+    assert (SCHEMA_VALID if expected else SCHEMA_INVALID) in output
+
+
 @patch("paasta_tools.cli.cmds.validate.list_tron_clusters", autospec=True)
 @patch("paasta_tools.cli.cmds.validate.validate_complete_config", autospec=True)
 def test_validate_tron_with_service_invalid(
