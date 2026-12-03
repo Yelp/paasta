@@ -50,6 +50,7 @@ from kubernetes.client import V1PodTemplateSpec
 from kubernetes.client import V1PreferredSchedulingTerm
 from kubernetes.client import V1Probe
 from kubernetes.client import V1ProjectedVolumeSource
+from kubernetes.client import V1ResourceFieldSelector
 from kubernetes.client import V1ResourceRequirements
 from kubernetes.client import V1RoleBinding
 from kubernetes.client import V1RoleRef
@@ -890,6 +891,8 @@ class TestKubernetesDeploymentConfig:
             expected = [
                 V1EnvVar(name="mc", value="grindah"),
                 V1EnvVar(name="dj", value="beats"),
+                self.deployment.get_resource_env_var("PAASTA_RESOURCE_CPUS"),
+                self.deployment.get_resource_env_var("PAASTA_RESOURCE_MEM"),
                 V1EnvVar(name="manager", value="chabuddy"),
             ]
             assert expected == self.deployment.get_container_env()
@@ -898,6 +901,42 @@ class TestKubernetesDeploymentConfig:
                 secret_env_vars={"A": "SECRET(123)"},
                 shared_secret_env_vars={"B": "SHAREDSECRET(456)"},
             )
+
+    def test_get_container_env_reads_resources_from_main_container(self):
+        with mock.patch(
+            "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_env",
+            autospec=True,
+            return_value={
+                "PAASTA_RESOURCE_CPUS": "0.5",
+                "PAASTA_RESOURCE_MEM": "1024",
+                "PAASTA_RESOURCE_DISK": "1024",
+            },
+        ), mock.patch(
+            "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_kubernetes_environment",
+            autospec=True,
+            return_value=[],
+        ):
+            assert self.deployment.get_container_env() == [
+                V1EnvVar(name="PAASTA_RESOURCE_DISK", value="1024"),
+                V1EnvVar(
+                    name="PAASTA_RESOURCE_CPUS",
+                    value_from=V1EnvVarSource(
+                        resource_field_ref=V1ResourceFieldSelector(
+                            container_name="fm", resource="requests.cpu", divisor="1"
+                        )
+                    ),
+                ),
+                V1EnvVar(
+                    name="PAASTA_RESOURCE_MEM",
+                    value_from=V1EnvVarSource(
+                        resource_field_ref=V1ResourceFieldSelector(
+                            container_name="fm",
+                            resource="limits.memory",
+                            divisor="1Mi",
+                        )
+                    ),
+                ),
+            ]
 
     def test_get_kubernetes_environment(self):
         ret = self.deployment.get_kubernetes_environment()
@@ -1657,7 +1696,11 @@ class TestKubernetesDeploymentConfig:
         ) as mock_get_pod_template_spec, mock.patch(
             "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_kubernetes_metadata",
             autospec=True,
-        ) as mock_get_kubernetes_metadata:
+        ) as mock_get_kubernetes_metadata, mock.patch(
+            "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_vpa_spec",
+            autospec=True,
+            return_value=None,
+        ):
             mock_get_persistent_volumes.return_value = []
             ret = self.deployment.format_kubernetes_app()
             assert mock_load_system_config.called
@@ -3393,6 +3436,204 @@ class TestKubernetesDeploymentConfig:
         # opted out, so a rotated secret doesn't bounce the instance
         assert get_config_hash(first) == get_config_hash(rotated)
 
+    def make_vpa_hash_config(self, cpu=1, memory=1024, disk=1024, hacheck_cpu=0.1):
+        def resources(cpu, memory, disk):
+            return V1ResourceRequirements(
+                requests={
+                    "cpu": cpu,
+                    "memory": f"{memory}Mi",
+                    "ephemeral-storage": f"{disk}Mi",
+                },
+                limits={
+                    "cpu": cpu + 1,
+                    "memory": f"{memory}Mi",
+                    "ephemeral-storage": f"{disk}Mi",
+                },
+            )
+
+        return V1Deployment(
+            metadata=V1ObjectMeta(name="kurupt-fm"),
+            spec=V1DeploymentSpec(
+                selector=V1LabelSelector(match_labels={"freq": "108.9"}),
+                template=V1PodTemplateSpec(
+                    spec=V1PodSpec(
+                        containers=[
+                            V1Container(
+                                name="fm",
+                                resources=resources(cpu, memory, disk),
+                                env=[
+                                    self.deployment.get_resource_env_var(
+                                        "PAASTA_RESOURCE_CPUS"
+                                    ),
+                                    self.deployment.get_resource_env_var(
+                                        "PAASTA_RESOURCE_MEM"
+                                    ),
+                                    V1EnvVar(
+                                        name="PAASTA_RESOURCE_DISK", value=str(disk)
+                                    ),
+                                ],
+                            ),
+                            V1Container(
+                                name="hacheck",
+                                resources=resources(hacheck_cpu, 1024, 256),
+                                env=[],
+                            ),
+                        ],
+                    ),
+                ),
+            ),
+        )
+
+    @pytest.mark.parametrize(
+        "changed,vpa_controlled_resources,same_hash",
+        [
+            ({"cpu": 2}, frozenset({"cpu"}), True),
+            ({"cpu": 2}, frozenset({"memory"}), False),
+            ({"memory": 2048}, frozenset({"memory"}), True),
+            ({"cpu": 2, "memory": 2048}, frozenset({"cpu", "memory"}), True),
+            ({"disk": 2048}, frozenset({"cpu", "memory"}), False),
+            ({"hacheck_cpu": 0.2}, frozenset({"cpu", "memory"}), False),
+        ],
+    )
+    @mock.patch(
+        "paasta_tools.kubernetes_tools.get_kubernetes_secret_hashes",
+        autospec=True,
+        return_value={},
+    )
+    def test_sanitize_for_config_hash_vpa_bounce(
+        self, _, changed, vpa_controlled_resources, same_hash
+    ):
+        before = self.deployment.sanitize_for_config_hash(
+            self.make_vpa_hash_config(),
+            vpa_controlled_resources=vpa_controlled_resources,
+        )
+        after = self.deployment.sanitize_for_config_hash(
+            self.make_vpa_hash_config(**changed),
+            vpa_controlled_resources=vpa_controlled_resources,
+        )
+
+        assert (get_config_hash(before) == get_config_hash(after)) is same_hash
+
+    @pytest.mark.parametrize(
+        "vpa_spec,kind,expected",
+        [
+            (None, "Deployment", frozenset()),
+            (
+                {
+                    "targetRef": {"kind": "Deployment"},
+                    "updatePolicy": {"updateMode": "InPlaceOrRecreate"},
+                },
+                "Deployment",
+                frozenset({"cpu", "memory"}),
+            ),
+            (
+                {
+                    "targetRef": {"kind": "StatefulSet"},
+                    "updatePolicy": {"updateMode": "InPlaceOrRecreate"},
+                },
+                "Deployment",
+                frozenset(),
+            ),
+            (
+                {
+                    "targetRef": {"kind": "Deployment"},
+                    "updatePolicy": {"updateMode": "Off"},
+                },
+                "Deployment",
+                frozenset(),
+            ),
+            (
+                {
+                    "targetRef": {"kind": "Deployment"},
+                    "updatePolicy": {"updateMode": "InPlaceOrRecreate"},
+                    "resourcePolicy": {
+                        "containerPolicies": [
+                            {"containerName": "hacheck", "mode": "Off"}
+                        ]
+                    },
+                },
+                "Deployment",
+                frozenset({"cpu", "memory"}),
+            ),
+            (
+                {
+                    "targetRef": {"kind": "Deployment"},
+                    "updatePolicy": {"updateMode": "InPlaceOrRecreate"},
+                    "resourcePolicy": {
+                        "containerPolicies": [{"containerName": "*", "mode": "Off"}]
+                    },
+                },
+                "Deployment",
+                frozenset(),
+            ),
+            (
+                {
+                    "targetRef": {"kind": "Deployment"},
+                    "updatePolicy": {"updateMode": "InPlaceOrRecreate"},
+                    "resourcePolicy": {
+                        "containerPolicies": [
+                            {"containerName": "*", "mode": "Off"},
+                            {
+                                "containerName": "fm",
+                                "mode": "Auto",
+                                "controlledResources": ["memory"],
+                            },
+                        ]
+                    },
+                },
+                "Deployment",
+                frozenset({"memory"}),
+            ),
+        ],
+    )
+    def test_get_vpa_controlled_resources(self, vpa_spec, kind, expected):
+        assert (
+            self.deployment.get_vpa_controlled_resources(vpa_spec, kind=kind)
+            == expected
+        )
+
+    def test_get_vpa_spec(self):
+        target = {"targetRef": {"kind": "Deployment", "name": "kurupt-fm"}}
+        other = {"targetRef": {"kind": "Deployment", "name": "kurupt-garage"}}
+        with mock.patch(
+            "paasta_tools.kubernetes_tools.KubeClient", autospec=True
+        ) as mock_kube_client:
+            custom = mock.Mock(spec=kube_client.CustomObjectsApi)
+            mock_kube_client.return_value.custom = custom
+            custom.list_namespaced_custom_object.return_value = {
+                "items": [{"spec": other}, {"spec": target}]
+            }
+
+            assert self.deployment.get_vpa_spec() == target
+            custom.list_namespaced_custom_object.assert_called_once_with(
+                group="autoscaling.k8s.io",
+                version="v1",
+                namespace=self.deployment.get_namespace(),
+                plural="verticalpodautoscalers",
+            )
+
+            custom.list_namespaced_custom_object.return_value = {
+                "items": [{"spec": other}]
+            }
+            assert self.deployment.get_vpa_spec() is None
+
+    @pytest.mark.parametrize("status,raises", [(404, False), (403, True)])
+    def test_get_vpa_spec_api_error(self, status, raises):
+        with mock.patch(
+            "paasta_tools.kubernetes_tools.KubeClient", autospec=True
+        ) as mock_kube_client:
+            custom = mock.Mock(spec=kube_client.CustomObjectsApi)
+            mock_kube_client.return_value.custom = custom
+            custom.list_namespaced_custom_object.side_effect = ApiException(
+                status=status
+            )
+
+            if raises:
+                with pytest.raises(ApiException):
+                    self.deployment.get_vpa_spec()
+            else:
+                assert self.deployment.get_vpa_spec() is None
+
     @pytest.mark.parametrize(
         "config_dict,expected",
         [
@@ -5103,13 +5344,83 @@ def test_warning_big_bounce_default_config():
         "paasta_tools.kubernetes_tools.load_service_namespace_config",
         return_value=ServiceNamespaceConfig(),
         autospec=True,
+    ), mock.patch(
+        "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_vpa_spec",
+        autospec=True,
+        return_value=None,
     ):
         assert (
             job_config.format_kubernetes_app().spec.template.metadata.labels[
                 "paasta.yelp.com/config_sha"
             ]
-            == "config8c16e42b"
+            == "config8e73dc37"
         ), "If this fails, just change the constant in this test, but be aware that deploying this change will cause every service to bounce!"
+
+
+def test_vpa_resized_instance_does_not_bounce_on_resource_change():
+    # format_kubernetes_app() takes no VPA argument, so every caller (including
+    # max_all_k8s_services) gets the same VPA-aware hash.
+    def config_sha(config_dict, vpa_spec):
+        job_config = kubernetes_tools.KubernetesDeploymentConfig(
+            service="service",
+            instance="instance",
+            cluster="cluster",
+            config_dict=config_dict,
+            branch_dict={
+                "docker_image": "abcdef",
+                "git_sha": "deadbeef",
+                "image_version": None,
+                "force_bounce": None,
+                "desired_state": "start",
+            },
+        )
+        with mock.patch.object(
+            job_config, "get_vpa_spec", autospec=True, return_value=vpa_spec
+        ):
+            return job_config.format_kubernetes_app().spec.template.metadata.labels[
+                "paasta.yelp.com/config_sha"
+            ]
+
+    off = {"targetRef": {"kind": "Deployment"}, "updatePolicy": {"updateMode": "Off"}}
+    in_place = {
+        "targetRef": {"kind": "Deployment"},
+        "updatePolicy": {"updateMode": "InPlaceOrRecreate"},
+    }
+
+    with mock.patch(
+        "paasta_tools.utils.load_system_paasta_config",
+        return_value=SystemPaastaConfig(
+            {
+                "volumes": [],
+                "hacheck_sidecar_volumes": [],
+                "expected_slave_attributes": [{"region": "blah"}],
+                "docker_registry": "docker-registry.local",
+            },
+            "/fake/dir/",
+        ),
+        autospec=True,
+    ) as mock_load_system_paasta_config, mock.patch(
+        "paasta_tools.kubernetes_tools.load_system_paasta_config",
+        new=mock_load_system_paasta_config,
+        autospec=False,
+    ), mock.patch(
+        "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_bounce_overprovision_factor",
+        autospec=True,
+        return_value=1.0,
+    ), mock.patch(
+        "paasta_tools.kubernetes_tools.load_service_namespace_config",
+        return_value=ServiceNamespaceConfig(),
+        autospec=True,
+    ):
+        # Same hash as test_warning_big_bounce_default_config, so it's fine to
+        # update both when a change adds to what goes into the config hash.
+        assert config_sha({}, off) == "config8e73dc37"
+        assert config_sha({"cpus": 2, "mem": 2048}, off) != "config8e73dc37"
+
+        resized = config_sha({}, in_place)
+        assert resized != "config8e73dc37"
+        assert config_sha({"cpus": 2, "mem": 2048}, in_place) == resized
+        assert config_sha({"disk": 2048}, in_place) != resized
 
 
 def test_warning_big_bounce_routable_pod():
@@ -5153,12 +5464,16 @@ def test_warning_big_bounce_routable_pod():
         "paasta_tools.kubernetes_tools.load_service_namespace_config",
         return_value=ServiceNamespaceConfig({"proxy_port": 1}),
         autospec=True,
+    ), mock.patch(
+        "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_vpa_spec",
+        autospec=True,
+        return_value=None,
     ):
         assert (
             job_config.format_kubernetes_app().spec.template.metadata.labels[
                 "paasta.yelp.com/config_sha"
             ]
-            == "config31b524d4"
+            == "configb5832df5"
         ), "If this fails, just change the constant in this test, but be aware that deploying this change will cause every smartstack-registered service to bounce!"
 
 
@@ -5204,12 +5519,16 @@ def test_warning_big_bounce_common_config():
         "paasta_tools.kubernetes_tools.load_service_namespace_config",
         return_value=ServiceNamespaceConfig(),
         autospec=True,
+    ), mock.patch(
+        "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_vpa_spec",
+        autospec=True,
+        return_value=None,
     ):
         assert (
             job_config.format_kubernetes_app().spec.template.metadata.labels[
                 "paasta.yelp.com/config_sha"
             ]
-            == "config800d4a76"
+            == "config9b5856be"
         ), "If this fails, just change the constant in this test, but be aware that deploying this change will cause every service to bounce!"
 
 

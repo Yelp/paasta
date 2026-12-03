@@ -30,6 +30,7 @@ from typing import Any
 from typing import Collection
 from typing import Container
 from typing import Dict
+from typing import FrozenSet
 from typing import Iterable
 from typing import List
 from typing import Literal
@@ -101,6 +102,7 @@ from kubernetes.client import V1PreferredSchedulingTerm
 from kubernetes.client import V1Probe
 from kubernetes.client import V1ProjectedVolumeSource
 from kubernetes.client import V1ReplicaSet
+from kubernetes.client import V1ResourceFieldSelector
 from kubernetes.client import V1ResourceRequirements
 from kubernetes.client import V1RoleBinding
 from kubernetes.client import V1RoleRef
@@ -238,6 +240,24 @@ POD_EVENT_WINDOW_S = 300
 
 AUTOSCALING_OVERRIDES_CONFIGMAP_NAME = "paasta-autoscaling-overrides"
 AUTOSCALING_OVERRIDES_CONFIGMAP_NAMESPACE = "paasta"
+
+
+class ResourceFieldRef(NamedTuple):
+    resource: str
+    divisor: str
+
+
+# Env vars that the kubelet fills in from the main container's resources when
+# it starts the container. A VPA sets those resources on each new pod, so these
+# report the VPA's values. Kubernetes only accepts a cpu divisor of "1" or "1m",
+# so cpus come out rounded up to whole cores.
+RESOURCE_FIELD_REF_ENV_VARS: Mapping[str, ResourceFieldRef] = {
+    "PAASTA_RESOURCE_CPUS": ResourceFieldRef(resource="requests.cpu", divisor="1"),
+    "PAASTA_RESOURCE_MEM": ResourceFieldRef(resource="limits.memory", divisor="1Mi"),
+}
+
+VPA_IN_PLACE_UPDATE_MODE = "InPlaceOrRecreate"
+VpaSpec = Mapping[str, Any]
 
 TEMPLATEABLE_PROVIDERS = {
     METRICS_PROVIDER_PISCINA,
@@ -1280,19 +1300,44 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
     def get_container_env(self) -> Sequence[V1EnvVar]:
         secret_env_vars, shared_secret_env_vars = self.get_env_vars_that_use_secrets()
         ssm_secret_env_vars = self.get_ssm_secret_env_vars()
+        resource_env_vars = [
+            self.get_resource_env_var(name) for name in RESOURCE_FIELD_REF_ENV_VARS
+        ]
 
+        non_overridable_env_keys = {
+            *secret_env_vars,
+            *shared_secret_env_vars,
+            *RESOURCE_FIELD_REF_ENV_VARS,
+        }
         user_env = [
             V1EnvVar(name=name, value=value)
             for name, value in self.get_env().items()
-            if name
-            not in list(secret_env_vars.keys()) + list(shared_secret_env_vars.keys())
+            if name not in non_overridable_env_keys
         ]
         user_env += self.get_kubernetes_secret_env_vars(
             secret_env_vars=secret_env_vars,
             shared_secret_env_vars=shared_secret_env_vars,
         )
 
-        return user_env + ssm_secret_env_vars + self.get_kubernetes_environment()  # type: ignore
+        return [
+            *user_env,
+            *ssm_secret_env_vars,
+            *resource_env_vars,
+            *self.get_kubernetes_environment(),
+        ]
+
+    def get_resource_env_var(self, name: str) -> V1EnvVar:
+        field_ref = RESOURCE_FIELD_REF_ENV_VARS[name]
+        return V1EnvVar(
+            name=name,
+            value_from=V1EnvVarSource(
+                resource_field_ref=V1ResourceFieldSelector(
+                    container_name=self.get_sanitised_instance_name(),
+                    resource=field_ref.resource,
+                    divisor=field_ref.divisor,
+                )
+            ),
+        )
 
     def get_kubernetes_secret_env_vars(
         self,
@@ -2332,7 +2377,12 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
 
             # DO NOT ADD LABELS AFTER THIS LINE
             config_hash = get_config_hash(
-                self.sanitize_for_config_hash(complete_config),
+                self.sanitize_for_config_hash(
+                    complete_config,
+                    vpa_controlled_resources=self.get_vpa_controlled_resources(
+                        self.get_vpa_spec(), kind=complete_config.kind
+                    ),
+                ),
                 force_bounce=self.get_force_bounce(),
             )
             complete_config.metadata.labels["yelp.com/paasta_config_sha"] = config_hash
@@ -2759,8 +2809,49 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
             labels[PAASTA_ATTRIBUTE_PREFIX + "instance"] = condition.get("instance")
         return V1LabelSelector(match_labels=labels) if labels else None
 
+    def get_vpa_spec(self) -> Optional[VpaSpec]:
+        """Returns the spec of the VPA that targets this instance, if there is one."""
+        try:
+            vpas = KubeClient().custom.list_namespaced_custom_object(
+                group="autoscaling.k8s.io",
+                version="v1",
+                namespace=self.get_namespace(),
+                plural="verticalpodautoscalers",
+            )
+        except ApiException as e:
+            # the cluster doesn't have the VPA CRD
+            if e.status == 404:
+                return None
+            raise
+        for vpa in vpas["items"]:
+            if vpa["spec"]["targetRef"]["name"] == self.get_sanitised_deployment_name():
+                return vpa["spec"]
+        return None
+
+    def get_vpa_controlled_resources(
+        self, vpa_spec: Optional[VpaSpec], kind: str
+    ) -> FrozenSet[str]:
+        if not vpa_spec or vpa_spec["targetRef"]["kind"] != kind:
+            return frozenset()
+        update_mode = vpa_spec.get("updatePolicy", {}).get("updateMode")
+        if update_mode != VPA_IN_PLACE_UPDATE_MODE:
+            return frozenset()
+
+        policies = {
+            policy.get("containerName"): policy
+            for policy in vpa_spec.get("resourcePolicy", {}).get(
+                "containerPolicies", []
+            )
+        }
+        policy = policies.get(self.get_sanitised_instance_name(), policies.get("*", {}))
+        if policy.get("mode", "Auto") == "Off":
+            return frozenset()
+        return frozenset(policy.get("controlledResources", ["cpu", "memory"]))
+
     def sanitize_for_config_hash(
-        self, config: Union[V1Deployment, V1StatefulSet]
+        self,
+        config: Union[V1Deployment, V1StatefulSet],
+        vpa_controlled_resources: Collection[str] = frozenset(),
     ) -> Mapping[str, Any]:
         """Removes some data from config to make it suitable for
         calculation of config hash.
@@ -2804,6 +2895,17 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
                 ]
         except TypeError:  # any of the values can be None
             pass
+
+        # The VPA sets these resources on the pods itself, so a cpus or mem
+        # change in soa-configs shouldn't bounce the instance. Leave anything
+        # the VPA controls out of the hash.
+        if vpa_controlled_resources:
+            for container in ahash["spec"]["template"]["spec"]["containers"]:
+                if container["name"] != self.get_sanitised_instance_name():
+                    continue
+                for resource in vpa_controlled_resources:
+                    container["resources"]["requests"].pop(resource, None)
+                    container["resources"]["limits"].pop(resource, None)
 
         return ahash
 
