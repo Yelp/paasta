@@ -15,10 +15,15 @@ The default watcher handles ``eks-<cluster>.yaml``. It also reacts to that file
 under ``autotuned_defaults/``, to ``deployments.json``, and to JSON files under
 a service's ``secrets/`` directory. New and moved-in directories are watched
 recursively. A relevant event enumerates only that service's instances in the
-current cluster and instance type and enqueues them. Workers call the same
-configuration loading, namespace, HPA-override, and deployment reconciliation
-functions as ``setup_kubernetes_job``. Reconciliation is therefore idempotent;
-an unchanged instance is simply found up to date.
+current cluster and instance type and enqueues them. Events for one service
+are coalesced into a fixed 0.2-second window, with independent windows for
+different services. The window is not extended by repeated events; a change
+arriving during its flush schedules another pass. This bounds duplicate SKJ
+work without indefinitely postponing reconciliation or changing queue retry
+and at-least-once delivery semantics. Workers call the same configuration
+loading, namespace, HPA-override, and deployment reconciliation functions as
+``setup_kubernetes_job``. Reconciliation is therefore idempotent; an unchanged
+instance is simply found up to date.
 
 EKS is the default. Use ``paasta-deployd --instance-type=kubernetes`` to watch
 legacy ``kubernetes-<cluster>.yaml`` instead, or set ``deployd_instance_type``.

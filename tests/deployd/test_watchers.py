@@ -1,12 +1,14 @@
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Optional
 from unittest import mock
 
 import pyinotify
 import pytest
 
 from paasta_tools.deployd.common import ServiceInstance
+from paasta_tools.deployd.watchers import SOA_EVENT_DEBOUNCE_SECONDS
 from paasta_tools.deployd.watchers import SoaFileWatcher
 from paasta_tools.deployd.watchers import YelpSoaEventHandler
 from paasta_tools.utils import AUTO_SOACONFIG_SUBDIR
@@ -23,7 +25,7 @@ def make_handler(soa_dir: str = "/soa") -> YelpSoaEventHandler:
 
 
 def make_event(
-    name: str,
+    name: Optional[str],
     path: str,
     mask: int = pyinotify.IN_CLOSE_WRITE,
     is_dir: bool = False,
@@ -31,7 +33,7 @@ def make_event(
     return SimpleNamespace(
         name=name,
         path=path,
-        pathname=os.path.join(path, name),
+        pathname=os.path.join(path, name) if name is not None else path,
         mask=mask,
         maskname="IN_CLOSE_WRITE",
         dir=is_dir,
@@ -79,10 +81,11 @@ def test_soa_file_watcher_recursively_watches_selected_tree() -> None:
         ("kubernetes-cluster.yaml", "/soa/universe", None),
         ("service.yaml", "/soa/universe", None),
         ("unrelated.json", "/soa/universe", None),
+        (None, "/soa", None),
     ],
 )
 def test_get_service_name_filters_relevant_files(
-    name: str, path: str, expected: str
+    name: Optional[str], path: str, expected: Optional[str]
 ) -> None:
     handler = make_handler()
     assert handler.get_service_name_from_event(make_event(name, path)) == expected
@@ -131,15 +134,69 @@ def test_enumeration_error_does_not_kill_event_loop() -> None:
         handler._bounce_service_safely("universe")
 
 
-def test_process_default_enqueues_relevant_event() -> None:
+def test_process_default_schedules_relevant_event() -> None:
     handler = make_handler()
     event = make_event("eks-cluster.yaml", "/soa/universe")
-    with mock.patch.object(handler, "bounce_service", autospec=True) as bounce:
+    with mock.patch.object(
+        handler, "schedule_service_reconciliation", autospec=True
+    ) as schedule:
         handler.process_default(event)
-    bounce.assert_called_once_with("universe")
+    schedule.assert_called_once_with("universe")
 
 
-def test_moved_in_directory_is_watched_and_enqueued(tmp_path: Path) -> None:
+def test_process_default_ignores_metadata_event_without_name() -> None:
+    handler = make_handler()
+    event = make_event(None, "/soa", mask=pyinotify.IN_Q_OVERFLOW)
+    event.maskname = "IN_Q_OVERFLOW"
+
+    with mock.patch.object(
+        handler, "schedule_service_reconciliation", autospec=True
+    ) as schedule:
+        handler.process_default(event)
+
+    schedule.assert_not_called()
+    handler.filewatcher.wm.add_watch.assert_not_called()
+
+
+def test_repeated_file_events_share_fixed_debounce_window() -> None:
+    handler = make_handler()
+    first_event = make_event("eks-cluster.yaml", "/soa/universe")
+    second_event = make_event("deployments.json", "/soa/universe")
+    other_service_event = make_event("eks-cluster.yaml", "/soa/other-service")
+
+    with mock.patch(
+        "paasta_tools.deployd.watchers.Timer", autospec=True
+    ) as timer_class, mock.patch.object(
+        handler, "_bounce_service_safely", autospec=True
+    ) as bounce:
+        handler.process_default(first_event)
+        handler.process_default(first_event)
+        handler.process_default(second_event)
+        handler.process_default(other_service_event)
+
+        assert timer_class.call_count == 2
+        timer_class.assert_any_call(
+            SOA_EVENT_DEBOUNCE_SECONDS,
+            handler._flush_pending_service_reconciliation,
+            args=("universe",),
+        )
+        assert set(handler.pending_service_timers) == {"universe", "other-service"}
+        assert timer_class.return_value.daemon is True
+        assert timer_class.return_value.start.call_count == 2
+        bounce.assert_not_called()
+
+        handler._flush_pending_service_reconciliation("universe")
+        bounce.assert_called_once_with("universe")
+        assert set(handler.pending_service_timers) == {"other-service"}
+
+        # A change during/after the flush gets a new bounded window rather
+        # than being swallowed by the previous burst.
+        handler.process_default(second_event)
+        assert timer_class.call_count == 3
+        assert set(handler.pending_service_timers) == {"universe", "other-service"}
+
+
+def test_moved_in_directory_and_file_event_are_coalesced(tmp_path: Path) -> None:
     service_dir = tmp_path / "universe"
     service_dir.mkdir()
     (service_dir / "eks-cluster.yaml").write_text("main: {}\n")
@@ -151,14 +208,29 @@ def test_moved_in_directory_is_watched_and_enqueued(tmp_path: Path) -> None:
         is_dir=True,
     )
     event.maskname = "IN_MOVED_TO|IN_ISDIR"
+    file_event = make_event("eks-cluster.yaml", str(service_dir))
 
-    with mock.patch.object(handler, "_bounce_service_safely", autospec=True) as bounce:
+    with mock.patch(
+        "paasta_tools.deployd.watchers.Timer", autospec=True
+    ) as timer_class, mock.patch.object(
+        handler, "_bounce_service_safely", autospec=True
+    ) as bounce:
         handler.watch_new_folder(event)
+        handler.process_default(file_event)
+
+        timer_class.assert_called_once_with(
+            SOA_EVENT_DEBOUNCE_SECONDS,
+            handler._flush_pending_service_reconciliation,
+            args=("universe",),
+        )
+        bounce.assert_not_called()
+        handler._flush_pending_service_reconciliation("universe")
 
     handler.filewatcher.wm.add_watch.assert_called_once_with(
         str(service_dir), handler.filewatcher.mask, rec=True, auto_add=True
     )
     bounce.assert_called_once_with("universe")
+    assert handler.pending_service_timers == {}
 
 
 def test_new_empty_directory_does_not_enqueue(tmp_path: Path) -> None:

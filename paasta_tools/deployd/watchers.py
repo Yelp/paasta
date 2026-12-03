@@ -2,7 +2,10 @@ import logging
 import os
 import time
 from functools import reduce
+from threading import Lock
+from threading import Timer
 from typing import Any
+from typing import Dict
 from typing import Optional
 
 import pyinotify
@@ -14,6 +17,8 @@ from paasta_tools.utils import AUTO_SOACONFIG_SUBDIR
 from paasta_tools.utils import DEFAULT_SOA_DIR
 from paasta_tools.utils import SystemPaastaConfig
 from paasta_tools.utils import list_all_instances_for_service
+
+SOA_EVENT_DEBOUNCE_SECONDS = 0.2
 
 
 class PaastaWatcher(PaastaThread):
@@ -84,6 +89,8 @@ class SoaFileWatcher(PaastaWatcher):
 class YelpSoaEventHandler(pyinotify.ProcessEvent):
     def my_init(self, filewatcher: SoaFileWatcher) -> None:
         self.filewatcher = filewatcher
+        self.pending_service_timers: Dict[str, Timer] = {}
+        self.pending_service_timers_lock = Lock()
 
     @property
     def log(self) -> logging.Logger:
@@ -98,6 +105,10 @@ class YelpSoaEventHandler(pyinotify.ProcessEvent):
         """Return the service affected by a relevant file event, if any."""
         name = event.name
         directory = event.path
+        if not isinstance(name, str) or not isinstance(directory, str):
+            # Queue overflow, ignored-watch, and other metadata events are not
+            # associated with a filename.
+            return None
         dir_name = os.path.basename(directory)
 
         if name == self.config_filename:
@@ -136,7 +147,7 @@ class YelpSoaEventHandler(pyinotify.ProcessEvent):
         service = self._find_service_in_new_folder(event.pathname)
         if service is not None:
             self.log.info(f"New folder with relevant files: {event.pathname}")
-            self._bounce_service_safely(service)
+            self.schedule_service_reconciliation(service)
 
     def _find_service_in_new_folder(self, pathname: str) -> Optional[str]:
         try:
@@ -163,6 +174,9 @@ class YelpSoaEventHandler(pyinotify.ProcessEvent):
 
     def process_default(self, event: pyinotify.Event) -> None:
         self.log.debug(event)
+        if event.name is None:
+            self.log.warning(f"Ignoring inotify metadata event: {event.maskname}")
+            return
         self.watch_new_folder(event)
         service_name = self.get_service_name_from_event(event)
         if service_name:
@@ -170,7 +184,32 @@ class YelpSoaEventHandler(pyinotify.ProcessEvent):
                 f"Checking {self.filewatcher.instance_type} instances for "
                 f"{service_name} because {event.pathname} changed."
             )
-            self._bounce_service_safely(service_name)
+            self.schedule_service_reconciliation(service_name)
+
+    def schedule_service_reconciliation(self, service_name: str) -> None:
+        """Coalesce a fixed-size burst of events without postponing its flush.
+
+        There is at most one pending timer per service. Removing that timer
+        before enumerating lets an event arriving during the flush schedule a
+        fresh pass, so trailing changes cannot be hidden by the debounce.
+        """
+        with self.pending_service_timers_lock:
+            if service_name in self.pending_service_timers:
+                self.log.debug(f"Coalescing another event for {service_name}")
+                return
+            timer = Timer(
+                SOA_EVENT_DEBOUNCE_SECONDS,
+                self._flush_pending_service_reconciliation,
+                args=(service_name,),
+            )
+            timer.daemon = True
+            self.pending_service_timers[service_name] = timer
+            timer.start()
+
+    def _flush_pending_service_reconciliation(self, service_name: str) -> None:
+        with self.pending_service_timers_lock:
+            self.pending_service_timers.pop(service_name, None)
+        self._bounce_service_safely(service_name)
 
     def _bounce_service_safely(self, service_name: str) -> None:
         try:
