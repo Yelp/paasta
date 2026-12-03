@@ -1780,11 +1780,11 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             f"`{self.deployment_version.short_sha_repr()}`.",
         ]
         lines.append(
-            "You are listed as an author of this deploy. You may not be in this service's deploy channel."
+            "You are listed as an author of this deploy."
         )
         link = self.get_thread_link()
         if link:
-            lines.append(f"Follow this link to the Deploy thread: {link}")
+            lines.append(f"For more information, see the deploy thread: {link}")
         return "\n".join(lines)
 
     def alert_authors_about_rollback(self) -> None:
