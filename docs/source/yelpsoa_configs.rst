@@ -1028,13 +1028,9 @@ Routing and Reliability
     Defaults to `"ROUND_ROBIN"`.
  * ``hash_header``: The name of the request header whose value is hashed to
    pick an upstream host, so requests with the same header value consistently
-   go to the same host. Requires ``lb_policy`` to be ``RING_HASH`` or
-   ``MAGLEV``. Translated into an Envoy route `hash_policy
-   <https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/route/v3/route_components.proto#envoy-v3-api-msg-config-route-v3-routeaction-hashpolicy>`_
-   on the given header. Pseudo-headers such as ``:path`` and ``:authority``
-   can also be used.
+   go to the same host. Requires ``lb_policy`` to be ``RING_HASH`` 
 
-   If ``lb_policy`` is ``RING_HASH`` or ``MAGLEV`` and ``hash_header`` is not
+   If ``lb_policy`` is ``RING_HASH`` and ``hash_header`` is not
    set, the ``hash_key_header`` header is hashed by default. Setting
    ``hash_header`` replaces this default. Requests without the hashed header are
    sent to a random host.
