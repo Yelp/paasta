@@ -2809,15 +2809,15 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
     def get_vpa_controlled_resources(
         self, vpa_spec: Optional[VpaSpec], kind: str
     ) -> FrozenSet[str]:
-        if not vpa_spec or vpa_spec.get("targetRef", {}).get("kind") != kind:
+        if not vpa_spec or vpa_spec["targetRef"]["kind"] != kind:
             return frozenset()
-        update_mode = (vpa_spec.get("updatePolicy") or {}).get("updateMode")
+        update_mode = vpa_spec.get("updatePolicy", {}).get("updateMode")
         if update_mode != VPA_IN_PLACE_UPDATE_MODE:
             return frozenset()
 
         policies = {
             policy.get("containerName"): policy
-            for policy in (vpa_spec.get("resourcePolicy") or {}).get(
+            for policy in vpa_spec.get("resourcePolicy", {}).get(
                 "containerPolicies", []
             )
         }
