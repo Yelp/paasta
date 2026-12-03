@@ -250,7 +250,6 @@ RESOURCE_ENV_VAR_FIELDS: Mapping[str, Tuple[str, str]] = {
 }
 
 VPA_IN_PLACE_UPDATE_MODE = "InPlaceOrRecreate"
-VPA_RESOURCES: FrozenSet[str] = frozenset({"cpu", "memory"})
 VpaSpec = Mapping[str, Any]
 
 TEMPLATEABLE_PROVIDERS = {
@@ -2825,9 +2824,7 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
         policy = policies.get(self.get_sanitised_instance_name(), policies.get("*", {}))
         if policy.get("mode", "Auto") == "Off":
             return frozenset()
-        return frozenset(
-            policy.get("controlledResources", ["cpu", "memory"])
-        ).intersection(VPA_RESOURCES)
+        return frozenset(policy.get("controlledResources", ["cpu", "memory"]))
 
     def sanitize_for_config_hash(
         self,
