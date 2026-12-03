@@ -13,6 +13,7 @@
 # limitations under the License.
 import datetime
 import os
+from typing import List
 from unittest import mock
 from unittest.mock import patch
 
@@ -30,6 +31,7 @@ from paasta_tools.cli.cmds.validate import _check_smartstack_proxied_through
 from paasta_tools.cli.cmds.validate import _check_smartstack_valid_proxy
 from paasta_tools.cli.cmds.validate import _get_etc_services
 from paasta_tools.cli.cmds.validate import _get_etc_services_entry
+from paasta_tools.cli.cmds.validate import _validate_cidrs
 from paasta_tools.cli.cmds.validate import check_monitoring_file_exists
 from paasta_tools.cli.cmds.validate import check_secrets_for_instance
 from paasta_tools.cli.cmds.validate import check_service_path
@@ -588,12 +590,21 @@ def test_validate_firewall_cidrs_valid():
 @pytest.mark.parametrize(
     "bad_cidr", ["not-a-cidr", "52.94.0.999/16", "10.0.0.0/33", "10.0.0.1/8"]
 )
-def test_validate_firewall_cidrs_invalid(bad_cidr, capsys):
-    config = {"main": {"firewall": {"egress": [{"to_cidrs": [bad_cidr]}]}}}
-    assert not validate_firewall_cidrs(config, "fake_path/eks-fake-cluster.yaml")
-    output, _ = capsys.readouterr()
-    assert "Invalid config in firewall block" in output
-    assert bad_cidr in output
+def test_validate_cidrs_invalid(bad_cidr):
+    errors: List[str] = []
+    _validate_cidrs({"to_cidrs": [bad_cidr]}, "egress", "main", errors)
+    assert errors == [f"main.egress.to_cidrs: {bad_cidr}"]
+
+
+def test_validate_cidrs_valid():
+    errors: List[str] = []
+    _validate_cidrs(
+        {"to_cidrs": ["10.0.0.0/8"], "ports": [{"protocol": "TCP", "port": 443}]},
+        "egress",
+        "main",
+        errors,
+    )
+    assert errors == []
 
 
 def test_validate_firewall_cidrs_absent_block():
