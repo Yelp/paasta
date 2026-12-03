@@ -250,10 +250,7 @@ RESOURCE_ENV_VAR_FIELDS: Mapping[str, Tuple[str, str]] = {
 }
 
 VPA_IN_PLACE_UPDATE_MODE = "InPlaceOrRecreate"
-VPA_RESOURCE_ENV_VARS = {
-    "cpu": "PAASTA_RESOURCE_CPUS",
-    "memory": "PAASTA_RESOURCE_MEM",
-}
+VPA_RESOURCES: FrozenSet[str] = frozenset({"cpu", "memory"})
 VpaSpec = Mapping[str, Any]
 VpaSpecs = Mapping[Tuple[str, str], VpaSpec]
 
@@ -2814,7 +2811,7 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
             return frozenset()
         return frozenset(
             policy.get("controlledResources", ["cpu", "memory"])
-        ).intersection(VPA_RESOURCE_ENV_VARS)
+        ).intersection(VPA_RESOURCES)
 
     def sanitize_for_config_hash(
         self,
@@ -2865,16 +2862,12 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
             pass
 
         if vpa_controlled_resources:
-            env_vars = {VPA_RESOURCE_ENV_VARS[r] for r in vpa_controlled_resources}
             for container in ahash["spec"]["template"]["spec"]["containers"]:
                 if container["name"] != self.get_sanitised_instance_name():
                     continue
-                for key in ("requests", "limits"):
-                    for resource in vpa_controlled_resources:
-                        (container["resources"][key] or {}).pop(resource, None)
-                container["env"] = [
-                    e for e in container["env"] if e.get("name") not in env_vars
-                ]
+                for resource in vpa_controlled_resources:
+                    container["resources"]["requests"].pop(resource, None)
+                    container["resources"]["limits"].pop(resource, None)
 
         return ahash
 

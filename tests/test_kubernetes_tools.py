@@ -3365,8 +3365,7 @@ class TestKubernetesDeploymentConfig:
         # opted out, so a rotated secret doesn't bounce the instance
         assert get_config_hash(first) == get_config_hash(rotated)
 
-    @staticmethod
-    def make_vpa_hash_config(cpu=1, memory=1024, disk=1024, hacheck_cpu=0.1):
+    def make_vpa_hash_config(self, cpu=1, memory=1024, disk=1024, hacheck_cpu=0.1):
         def resources(cpu, memory, disk):
             return V1ResourceRequirements(
                 requests={
@@ -3392,11 +3391,11 @@ class TestKubernetesDeploymentConfig:
                                 name="fm",
                                 resources=resources(cpu, memory, disk),
                                 env=[
-                                    V1EnvVar(
-                                        name="PAASTA_RESOURCE_CPUS", value=str(cpu)
+                                    self.deployment.get_resource_env_var(
+                                        "PAASTA_RESOURCE_CPUS"
                                     ),
-                                    V1EnvVar(
-                                        name="PAASTA_RESOURCE_MEM", value=str(memory)
+                                    self.deployment.get_resource_env_var(
+                                        "PAASTA_RESOURCE_MEM"
                                     ),
                                     V1EnvVar(
                                         name="PAASTA_RESOURCE_DISK", value=str(disk)
