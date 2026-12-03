@@ -137,6 +137,10 @@
                     "CLUSTER_PROVIDED"
                 ]
             },
+            "hash_header": {
+                "type": "string",
+                "minLength": 1
+            },
             "choice_count": {
                 "type": "integer",
                 "minimum": 1
@@ -350,6 +354,20 @@
         "required": [
             "proxy_port"
         ],
+        "dependencies": {
+            "hash_header": {
+                "properties": {
+                    "lb_policy": {
+                        "enum": [
+                            "RING_HASH"
+                        ]
+                    }
+                },
+                "required": [
+                    "lb_policy"
+                ]
+            }
+        },
         "additionalProperties": false
     }
 }

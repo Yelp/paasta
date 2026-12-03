@@ -58,8 +58,6 @@ from paasta_tools.eks_tools import EksDeploymentConfig
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_ACTIVE_REQUESTS
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_CPU
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_MEMORY
-from paasta_tools.long_running_service_tools import METRICS_PROVIDER_UWSGI
-from paasta_tools.long_running_service_tools import METRICS_PROVIDER_UWSGI_V2
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_WORKER_LOAD
 from paasta_tools.long_running_service_tools import LongRunningServiceConfig
 from paasta_tools.utils import SystemPaastaConfig
@@ -1122,6 +1120,38 @@ def test_rollback_validate_schema_invalid(mock_content, capsys):
     assert SCHEMA_INVALID in output
 
 
+@pytest.mark.parametrize(
+    "lb_policy, hash_header, expected",
+    (
+        ("RING_HASH", "x-user-id", True),
+        ("RING_HASH", "':authority'", True),
+        ("RING_HASH", "''", False),
+        ("RING_HASH", "1", False),
+        ("RING_HASH", "{name: x-user-id}", False),
+        ("RING_HASH", "[x-user-id]", False),
+        ("ROUND_ROBIN", "x-user-id", False),
+        (None, "x-user-id", False),
+    ),
+)
+def test_smartstack_validate_schema_hash_header(
+    lb_policy, hash_header, expected, capsys
+):
+    mock_content = (
+        "main:\n"
+        "  proxy_port: 20000\n"
+        + (f"  lb_policy: {lb_policy}\n" if lb_policy else "")
+        + f"  hash_header: {hash_header}\n"
+    )
+    with mock.patch(
+        "paasta_tools.cli.cmds.validate.get_file_contents",
+        autospec=True,
+        return_value=mock_content,
+    ):
+        assert validate_schema("smartstack.yaml", "smartstack") == expected
+    output, _ = capsys.readouterr()
+    assert (SCHEMA_VALID if expected else SCHEMA_INVALID) in output
+
+
 @patch("paasta_tools.cli.cmds.validate.list_tron_clusters", autospec=True)
 @patch("paasta_tools.cli.cmds.validate.validate_complete_config", autospec=True)
 def test_validate_tron_with_service_invalid(
@@ -1380,23 +1410,11 @@ def test_check_secrets_for_instance_missing_secret(
     "autoscaling_config,registrations,instance_type,expected",
     [
         (
-            {"metrics_providers": [{"type": METRICS_PROVIDER_UWSGI, "setpoint": 0.55}]},
-            [],
-            "eks",
-            True,
-        ),
-        (
             {
                 "metrics_providers": [
-                    {"type": METRICS_PROVIDER_UWSGI_V2, "setpoint": 0.55}
+                    {"type": METRICS_PROVIDER_WORKER_LOAD, "setpoint": 0.55}
                 ]
             },
-            [],
-            "eks",
-            True,
-        ),
-        (
-            {"metrics_providers": [{"type": METRICS_PROVIDER_UWSGI, "setpoint": 0.55}]},
             [],
             "kubernetes",
             True,
@@ -1404,7 +1422,7 @@ def test_check_secrets_for_instance_missing_secret(
         (
             {
                 "metrics_providers": [
-                    {"type": METRICS_PROVIDER_UWSGI, "setpoint": 0.55},
+                    {"type": METRICS_PROVIDER_WORKER_LOAD, "setpoint": 0.55},
                     {"type": METRICS_PROVIDER_CPU, "decision_policy": "bespoke"},
                 ]
             },
@@ -1415,8 +1433,8 @@ def test_check_secrets_for_instance_missing_secret(
         (
             {
                 "metrics_providers": [
-                    {"type": METRICS_PROVIDER_UWSGI, "setpoint": 0.55},
-                    {"type": METRICS_PROVIDER_UWSGI, "setpoint": 0.35},
+                    {"type": METRICS_PROVIDER_WORKER_LOAD, "setpoint": 0.55},
+                    {"type": METRICS_PROVIDER_WORKER_LOAD, "setpoint": 0.35},
                 ]
             },
             [],
@@ -1494,7 +1512,7 @@ def test_check_secrets_for_instance_missing_secret(
             {
                 "metrics_providers": [
                     {"type": METRICS_PROVIDER_MEMORY, "setpoint": 0.8},
-                    {"type": METRICS_PROVIDER_UWSGI, "setpoint": 0.55},
+                    {"type": METRICS_PROVIDER_WORKER_LOAD, "setpoint": 0.55},
                 ]
             },
             [],
@@ -1574,7 +1592,7 @@ def test_validate_cpu_autotune_override(
 ):
     metrics_providers = [
         {"type": METRICS_PROVIDER_CPU, "setpoint": 0.8},
-        {"type": METRICS_PROVIDER_UWSGI, "setpoint": 0.4},
+        {"type": METRICS_PROVIDER_WORKER_LOAD, "setpoint": 0.4},
     ]
 
     mock_path_to_soa_dir_service.return_value = ("fake_soa_dir", "fake_service")
