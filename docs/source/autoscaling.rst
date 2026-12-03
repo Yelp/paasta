@@ -83,6 +83,14 @@ The currently available metrics providers are:
     This metric provider is compatible with both uwsgi and gunicorn services.
     If you have configured your service to use a non-default stats port (8889), PaaSTA will not scale your service correctly!
 
+:temporal:
+  With the ``temporal`` metrics provider, Paasta will scale your Temporal worker service based on task slot utilization.
+  The autoscaler will use the ``setpoint`` value (default 0.8) to determine the target utilization of the busiest
+  worker type (e.g. ``ActivityWorker``), averaged across replicas.
+
+  .. note::
+    Temporal SDK metrics must be exposed on port 9000. This provider currently only works in ``pnw-devc`` and ``pnw-prod``.
+
 :active-requests:
   With the ``active-requests`` metrics provider, Paasta will use Envoy metrics to scale your service based on the amount
   of incoming traffic.  Note that, instead of using ``setpoint``, the active requests provider looks at the
@@ -233,7 +241,7 @@ The currently available decicion policies are:
   :moving_average_window_seconds:
     The number of seconds to load data points over in order to calculate the average.
     Defaults to 1800s (30m).
-    Supported by the ``worker-load``, ``piscina`` and ``active-requests`` metrics providers.
+    Supported by the ``worker-load``, ``temporal``, ``piscina`` and ``active-requests`` metrics providers.
 
 :bespoke:
   Allows a service author to implement their own autoscaling.

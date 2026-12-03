@@ -10,7 +10,8 @@
                     "piscina",
                     "active-requests",
                     "arbitrary-promql",
-                    "worker-load"
+                    "worker-load",
+                    "temporal"
                 ]
             },
             "decision_policy": {

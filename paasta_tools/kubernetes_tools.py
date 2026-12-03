@@ -147,6 +147,7 @@ from paasta_tools.long_running_service_tools import METRICS_PROVIDER_CPU
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_MEMORY
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_PISCINA
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_PROMQL
+from paasta_tools.long_running_service_tools import METRICS_PROVIDER_TEMPORAL
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_WORKER_LOAD
 from paasta_tools.long_running_service_tools import InvalidHealthcheckMode
 from paasta_tools.long_running_service_tools import LongRunningServiceConfig
@@ -241,6 +242,7 @@ AUTOSCALING_OVERRIDES_CONFIGMAP_NAMESPACE = "paasta"
 TEMPLATEABLE_PROVIDERS = {
     METRICS_PROVIDER_PISCINA,
     METRICS_PROVIDER_WORKER_LOAD,
+    METRICS_PROVIDER_TEMPORAL,
 }
 
 
@@ -942,7 +944,10 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
                     target=metric_target,
                 ),
             )
-        elif provider["type"] == METRICS_PROVIDER_WORKER_LOAD:
+        elif provider["type"] in {
+            METRICS_PROVIDER_WORKER_LOAD,
+            METRICS_PROVIDER_TEMPORAL,
+        }:
             return V2MetricSpec(
                 type="Object",
                 object=V2ObjectMetricSource(
@@ -2365,6 +2370,7 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
             or service_namespace_config.is_in_smartstack()
             or self.get_prometheus_port() is not None
             or self.should_use_metrics_provider(METRICS_PROVIDER_WORKER_LOAD)
+            or self.should_use_metrics_provider(METRICS_PROVIDER_TEMPORAL)
         ):
             return "true"
         return "false"
