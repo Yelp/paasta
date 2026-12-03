@@ -1031,7 +1031,7 @@ Routing and Reliability
    go to the same host. Requires ``lb_policy`` to be ``RING_HASH``
 
    If ``lb_policy`` is ``RING_HASH`` and ``hash_header`` is not
-   set, the ``hash_key_header`` header is hashed by default. Setting
+   set, the ``hash_header`` header is hashed by default. Setting
    ``hash_header`` replaces this default. Requests without the hashed header are
    sent to a random host.
 
