@@ -251,11 +251,12 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
         default=False,
     )
     list_parser.add_argument(
-        "--previous-deploy-groups",
-        help="Comma-separated list of deploy groups that were already deployed earlier in "
-        "this pipeline. If an auto-rollback happens for --deploy-group, these groups are "
-        "also rolled back to the same previous version. Defaults to none.",
-        dest="previous_deploy_groups",
+        "--additional-rollback-groups",
+        help="Comma-separated list of deploy groups to also roll back, to the same previous "
+        "version, if an auto-rollback happens for --deploy-group (e.g., the groups that were "
+        "already deployed earlier in this pipeline). Only list the groups you want rolled back "
+        "together with --deploy-group. Defaults to none.",
+        dest="additional_rollback_groups",
         type=lambda x: [dg.strip() for dg in x.split(",") if dg.strip()],
         default=[],
     )
@@ -824,7 +825,7 @@ def paasta_mark_for_deployment(args: argparse.Namespace) -> int:
             old_git_sha=old_deployment_version.sha if old_deployment_version else None,
             git_url=args.git_url,
             auto_rollback=args.auto_rollback,
-            previous_deploy_groups=args.previous_deploy_groups,
+            additional_rollback_groups=args.additional_rollback_groups,
             block=args.block,
             soa_dir=args.soa_dir,
             timeout=args.timeout,
@@ -910,7 +911,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         auto_rollback_delay: float,
         image_version: Optional[str] = None,
         old_image_version: Optional[str] = None,
-        previous_deploy_groups: Optional[List[str]] = None,
+        additional_rollback_groups: Optional[List[str]] = None,
         authors: Optional[List[str]] = None,
         polling_interval: float = None,
         diagnosis_interval: float = None,
@@ -919,7 +920,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             "paasta.mark_for_deployment"
         ),
     ) -> None:
-        self.previous_deploy_groups = previous_deploy_groups
+        self.additional_rollback_groups = additional_rollback_groups
         self.service = service
         self.deploy_info = deploy_info
         self.deploy_group = deploy_group
@@ -999,7 +1000,12 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                 auto_rollback_delay = DEFAULT_SLO_AUTO_ROLLBACK_DELAY
         self.auto_rollback_delay = auto_rollback_delay
         # Keep track of each wait_for_deployment task so we can cancel it.
-        self.wait_for_deployment_tasks: Dict[DeploymentVersion, asyncio.Task] = {}
+        # (the same version is rolled out to several deploy groups when rolling back, so the group is part of the key)
+        self.wait_for_deployment_tasks: Dict[
+            Tuple[str, DeploymentVersion], asyncio.Task
+        ] = {}
+        # the additional_rollback_groups that were successfully marked for the old version, and so are worth waiting on
+        self.rolled_back_prior_groups: List[str] = []
 
         # Track which instances are currently crashlooping (by (cluster, instance) key).
         # We trigger rollback as soon as any instance reports all pods crashlooping.
@@ -1634,6 +1640,34 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         # auto_certify can only certify from deployed: once we've left (e.g., to roll back), it must not fire
         self.cancel_timer(trigger="auto_certify")
 
+    def roll_back_deploy_group(self, deploy_group: str) -> int:
+        """Marks deploy_group for the old version and tags the bad one as rolled back. Returns the
+        mark_for_deployment return code; a failure to create the rollback tag is only a warning."""
+        return_code = mark_for_deployment(
+            git_url=self.git_url,
+            deploy_group=deploy_group,
+            service=self.service,
+            commit=self.old_git_sha,
+            image_version=self.old_image_version,
+        )
+        if return_code != 0:
+            return return_code
+
+        if (
+            remote_git.create_rollback_tag(
+                git_url=self.git_url,
+                deploy_group=deploy_group,
+                bad_sha=self.commit,
+                image_version=self.image_version,
+            )
+            != 0
+        ):
+            self.update_slack_thread(
+                f"WARNING: Failed to create rollback tag for `{self.commit[:8]}` on `{deploy_group}`. "
+                "Jenkins will automatically re-deploy this commit in the near future!"
+            )
+        return 0
+
     def on_enter_start_rollback(self) -> None:
         # we're already rolling back, so any other countdowns (e.g., for other failing conditions) are moot - and
         # leaving them running would roll us back *again* if someone then clicked forward. This is quiet since a
@@ -1644,30 +1678,13 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.update_slack_status(
             f"Rolling back ({self.deploy_group}) to {self.old_deployment_version}"
         )
-        self.mark_for_deployment_return_code = mark_for_deployment(
-            git_url=self.git_url,
-            deploy_group=self.deploy_group,
-            service=self.service,
-            commit=self.old_git_sha,
-            image_version=self.old_image_version,
+        self.mark_for_deployment_return_code = self.roll_back_deploy_group(
+            self.deploy_group
         )
 
         if self.mark_for_deployment_return_code != 0:
             self.trigger("mfd_failed")
         else:
-            if (
-                remote_git.create_rollback_tag(
-                    git_url=self.git_url,
-                    deploy_group=self.deploy_group,
-                    bad_sha=self.commit,
-                    image_version=self.image_version,
-                )
-                != 0
-            ):
-                self.update_slack_thread(
-                    f"WARNING: Failed to create rollback tag for `{self.commit[:8]}`. "
-                    "Jenkins will automatically re-deploy this commit in the near future!"
-                )
             self.update_slack_thread(
                 f"Marked `{self.old_git_sha[:8]}` for {self.deploy_group}."
                 + (
@@ -1677,37 +1694,16 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                 )
             )
 
-            for prior_group in self.previous_deploy_groups or []:
+            self.rolled_back_prior_groups = []
+            for prior_group in self.additional_rollback_groups or []:
                 if prior_group == self.deploy_group:
                     continue
-                if (
-                    mark_for_deployment(
-                        git_url=self.git_url,
-                        deploy_group=prior_group,
-                        service=self.service,
-                        commit=self.old_git_sha,
-                        image_version=self.old_image_version,
-                    )
-                    != 0
-                ):
+                if self.roll_back_deploy_group(prior_group) != 0:
                     self.update_slack_thread(
                         f"WARNING: Failed to roll back prior deploy group `{prior_group}`."
                     )
                     continue
-                if (
-                    remote_git.create_rollback_tag(
-                        git_url=self.git_url,
-                        deploy_group=prior_group,
-                        bad_sha=self.commit,
-                        image_version=self.image_version,
-                    )
-                    != 0
-                ):
-                    self.update_slack_thread(
-                        f"WARNING: Failed to create rollback tag for `{self.commit[:8]}` "
-                        f"on `{prior_group}`. Jenkins will automatically re-deploy this "
-                        "commit in the near future!"
-                    )
+                self.rolled_back_prior_groups.append(prior_group)
                 self.update_slack_thread(
                     f"Marked `{self.old_git_sha[:8]}` for {prior_group}."
                 )
@@ -1716,11 +1712,19 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
 
     def on_enter_rolling_back(self) -> None:
         if self.block:
+            # we pass in self.rollback_type to the thread instead of using self.rollback_type directly
+            # this avoids a race condition where self.rollback_type may change after the thread starts
+            # (the same goes for the deploy groups)
+            args: Tuple[object, ...] = (
+                self.old_git_sha,
+                self.old_image_version,
+                self.rollback_type,
+            )
+            if self.rolled_back_prior_groups:
+                args += ([self.deploy_group, *self.rolled_back_prior_groups],)
             thread = Thread(
                 target=self.do_wait_for_deployment,
-                # we pass in self.rollback_type to the thread instead of using self.rollback_type directly
-                # this avoids a race condition where self.rollback_type may change after the thread starts
-                args=(self.old_git_sha, self.old_image_version, self.rollback_type),
+                args=args,
                 daemon=True,
             )
             thread.start()
@@ -1730,7 +1734,10 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.cancel_timer(trigger="auto_abandon")
 
     def on_exit_rolling_back(self) -> None:
-        self.stop_waiting_for_deployment(self.old_git_sha, self.old_image_version)
+        for deploy_group in [self.deploy_group, *self.rolled_back_prior_groups]:
+            self.stop_waiting_for_deployment(
+                self.old_git_sha, self.old_image_version, deploy_group
+            )
 
     def on_enter_deploy_errored(self) -> None:
         report_waiting_aborted(self.service, self.deploy_group)
@@ -1744,16 +1751,71 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             self.ping_authors("Deploy cancelled")
 
     def stop_waiting_for_deployment(
-        self, target_commit: str, target_image_version: Optional[str] = None
+        self,
+        target_commit: str,
+        target_image_version: Optional[str] = None,
+        deploy_group: Optional[str] = None,
     ) -> None:
         try:
             target_version = DeploymentVersion(
                 sha=target_commit, image_version=target_image_version
             )
-            self.wait_for_deployment_tasks[target_version].cancel()
-            del self.wait_for_deployment_tasks[target_version]
+            task_key = (deploy_group or self.deploy_group, target_version)
+            self.wait_for_deployment_tasks[task_key].cancel()
+            del self.wait_for_deployment_tasks[task_key]
         except (KeyError, asyncio.InvalidStateError):
             pass
+
+    def start_waiting_for_deployment(
+        self,
+        deploy_group: str,
+        target_commit: str,
+        target_image_version: Optional[str] = None,
+        rollback_type: Optional[RollbackTypes] = None,
+    ) -> asyncio.Task:
+        target_version = DeploymentVersion(
+            sha=target_commit, image_version=target_image_version
+        )
+        self.stop_waiting_for_deployment(
+            target_commit, target_image_version, deploy_group
+        )
+        # instance_configs_per_cluster and progress are only tracked for our own deploy group: wait_for_deployment()
+        # looks the instances up itself if it isn't given any, and progress would otherwise be shared between groups
+        is_own_deploy_group = deploy_group == self.deploy_group
+        wait_for_deployment_task = asyncio.create_task(
+            wait_for_deployment(
+                service=self.service,
+                deploy_group=deploy_group,
+                instance_configs_per_cluster=self.instance_configs_per_cluster
+                if is_own_deploy_group
+                else None,
+                git_sha=target_commit,
+                image_version=target_image_version,
+                soa_dir=self.soa_dir,
+                timeout=self.timeout,
+                progress=self.progress if is_own_deploy_group else None,
+                polling_interval=self.polling_interval,
+                diagnosis_interval=self.diagnosis_interval,
+                time_before_first_diagnosis=self.time_before_first_diagnosis,
+                notify_fn=self.ping_authors,
+                metrics_interface=self.metrics_interface,
+                rollback_type=rollback_type,
+                # NOTE: we pass this as an arg 'cause wait_for_deployment() is not an instance method and therefore
+                # doesn't have access to on_crashloop_detected()
+                # ...and we can't easily make wait_for_deployment() an instance method 'cause we reuse that in places
+                # where we don't want a MarkForDeploymentProcess (e.g., the `wait-for-deployment` CLI :p)
+                crashloop_fn=self.on_crashloop_detected
+                # NOTE: we watch for crashloops whenever they're configured (rather than only while they're
+                # enabled), so that "Enable auto rollbacks" can turn them back on mid-deploy
+                if self.crashloop_auto_rollback_available else None,
+                min_restarts_for_crashloop_rollback=self.min_restarts_for_crashloop_rollback,
+                crashloop_rollback_percentage_threshold=self.crashloop_rollback_percentage_threshold,
+            )
+        )
+        self.wait_for_deployment_tasks[
+            (deploy_group, target_version)
+        ] = wait_for_deployment_task
+        return wait_for_deployment_task
 
     @to_blocking
     async def do_wait_for_deployment(
@@ -1761,42 +1823,23 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         target_commit: str,
         target_image_version: Optional[str] = None,
         rollback_type: Optional[RollbackTypes] = None,
+        deploy_groups: Optional[List[str]] = None,
     ) -> None:
         try:
             target_version = DeploymentVersion(
                 sha=target_commit, image_version=target_image_version
             )
-            self.stop_waiting_for_deployment(target_commit, target_image_version)
-            wait_for_deployment_task = asyncio.create_task(
-                wait_for_deployment(
-                    service=self.service,
-                    deploy_group=self.deploy_group,
-                    instance_configs_per_cluster=self.instance_configs_per_cluster,
-                    git_sha=target_commit,
-                    image_version=target_image_version,
-                    soa_dir=self.soa_dir,
-                    timeout=self.timeout,
-                    progress=self.progress,
-                    polling_interval=self.polling_interval,
-                    diagnosis_interval=self.diagnosis_interval,
-                    time_before_first_diagnosis=self.time_before_first_diagnosis,
-                    notify_fn=self.ping_authors,
-                    metrics_interface=self.metrics_interface,
-                    rollback_type=rollback_type,
-                    # NOTE: we pass this as an arg 'cause wait_for_deployment() is not an instance method and therefore
-                    # doesn't have access to on_crashloop_detected()
-                    # ...and we can't easily make wait_for_deployment() an instance method 'cause we reuse that in places
-                    # where we don't want a MarkForDeploymentProcess (e.g., the `wait-for-deployment` CLI :p)
-                    crashloop_fn=self.on_crashloop_detected
-                    # NOTE: we watch for crashloops whenever they're configured (rather than only while they're
-                    # enabled), so that "Enable auto rollbacks" can turn them back on mid-deploy
-                    if self.crashloop_auto_rollback_available else None,
-                    min_restarts_for_crashloop_rollback=self.min_restarts_for_crashloop_rollback,
-                    crashloop_rollback_percentage_threshold=self.crashloop_rollback_percentage_threshold,
+            wait_for_deployment_tasks = [
+                self.start_waiting_for_deployment(
+                    deploy_group, target_commit, target_image_version, rollback_type
                 )
-            )
-            self.wait_for_deployment_tasks[target_version] = wait_for_deployment_task
-            await wait_for_deployment_task
+                for deploy_group in deploy_groups or [self.deploy_group]
+            ]
+            # we only finish once every deploy group has: the first one to fail (e.g., by timing out) ends the wait
+            for wait_for_deployment_task in asyncio.as_completed(
+                wait_for_deployment_tasks
+            ):
+                await wait_for_deployment_task
             if self.deploy_group_is_set_to_notify("notify_after_wait"):
                 self.ping_authors(
                     f"Finished waiting for deployment of {target_version}"

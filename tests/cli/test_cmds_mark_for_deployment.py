@@ -121,7 +121,7 @@ class FakeArgs:
     auto_abandon_delay = 1.0
     auto_rollback_delay = 1.0
     authors = None
-    previous_deploy_groups: list = []
+    additional_rollback_groups: list = []
     warn = 17
     polling_interval = None
     diagnosis_interval = None
@@ -2238,26 +2238,26 @@ def test_MarkForDeployProcess_deploys_when_recording_fails():
     "extra_args,expected",
     [
         ([], []),
-        (["--previous-deploy-groups", "prod.canary"], ["prod.canary"]),
+        (["--additional-rollback-groups", "prod.canary"], ["prod.canary"]),
         (
-            ["--previous-deploy-groups", "prod.canary, prod.other"],
+            ["--additional-rollback-groups", "prod.canary, prod.other"],
             ["prod.canary", "prod.other"],
         ),
-        (["--previous-deploy-groups", "prod.canary,,"], ["prod.canary"]),
-        (["--previous-deploy-groups", ""], []),
+        (["--additional-rollback-groups", "prod.canary,,"], ["prod.canary"]),
+        (["--additional-rollback-groups", ""], []),
     ],
 )
-def test_previous_deploy_groups_arg_parsing(extra_args, expected):
+def test_additional_rollback_groups_arg_parsing(extra_args, expected):
     parser = argparse.ArgumentParser()
     mark_for_deployment.add_subparser(parser.add_subparsers())
     args = parser.parse_args(
         ["mark-for-deployment", "-s", "service", "-c", "a" * 40, "-l", "group"]
         + extra_args
     )
-    assert args.previous_deploy_groups == expected
+    assert args.additional_rollback_groups == expected
 
 
-def _make_rollback_process(previous_deploy_groups):
+def _make_rollback_process(additional_rollback_groups):
     return WrappedMarkForDeploymentProcess(
         service="service",
         deploy_info={"pipeline": [{"step": "prod.non_canary"}]},
@@ -2274,12 +2274,12 @@ def _make_rollback_process(previous_deploy_groups):
         auto_abandon_delay=600,
         auto_rollback_delay=30,
         authors=None,
-        previous_deploy_groups=previous_deploy_groups,
+        additional_rollback_groups=additional_rollback_groups,
     )
 
 
 @pytest.mark.parametrize(
-    "previous_deploy_groups,expected_groups",
+    "additional_rollback_groups,expected_groups",
     [
         (None, ["prod.non_canary"]),
         ([], ["prod.non_canary"]),
@@ -2288,8 +2288,8 @@ def _make_rollback_process(previous_deploy_groups):
         (["prod.canary", "prod.non_canary"], ["prod.non_canary", "prod.canary"]),
     ],
 )
-def test_MarkForDeployProcess_start_rollback_previous_deploy_groups(
-    mock_periodically_update_slack, previous_deploy_groups, expected_groups
+def test_MarkForDeployProcess_start_rollback_additional_rollback_groups(
+    mock_periodically_update_slack, additional_rollback_groups, expected_groups
 ):
     with patch(
         "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
@@ -2303,7 +2303,7 @@ def test_MarkForDeployProcess_start_rollback_previous_deploy_groups(
     ) as mock_tag, patch(
         "paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True
     ):
-        mfdp = _make_rollback_process(previous_deploy_groups)
+        mfdp = _make_rollback_process(additional_rollback_groups)
         with patch.object(mfdp, "trigger", autospec=True) as mock_trigger, patch.object(
             mfdp, "update_slack_status", autospec=True
         ), patch.object(mfdp, "update_slack_thread", autospec=True), patch.object(
@@ -2362,3 +2362,135 @@ def test_MarkForDeployProcess_start_rollback_previous_group_failure_only_warns(
     )
     # the main group's rollback still succeeded
     mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_start_rollback_remembers_only_marked_prior_groups(
+    mock_periodically_update_slack,
+):
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
+        autospec=True,
+    ), patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+        autospec=True,
+        side_effect=[0, 0, 1, 0],
+    ), patch(
+        "paasta_tools.remote_git.create_rollback_tag", autospec=True, return_value=0
+    ), patch(
+        "paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True
+    ):
+        mfdp = _make_rollback_process(["prod.canary", "prod.broken", "prod.other"])
+        with patch.object(mfdp, "trigger", autospec=True), patch.object(
+            mfdp, "update_slack_status", autospec=True
+        ), patch.object(mfdp, "update_slack_thread", autospec=True), patch.object(
+            mfdp, "cancel_auto_rollback_countdown", autospec=True
+        ), patch.object(
+            mfdp, "deploy_group_is_set_to_notify", autospec=True, return_value=False
+        ):
+            mfdp.on_enter_start_rollback()
+
+    # prod.broken failed to roll back, so there is nothing to wait on for it
+    assert mfdp.rolled_back_prior_groups == ["prod.canary", "prod.other"]
+
+
+@pytest.mark.parametrize(
+    "failing_group,exception,expected_triggers",
+    [
+        (None, None, ["deploy_finished"]),
+        ("prod.canary", TimeoutError, ["deploy_cancelled"]),
+        ("prod.canary", mark_for_deployment.NoSuchCluster, ["deploy_errored"]),
+        ("prod.non_canary", TimeoutError, ["deploy_cancelled"]),
+    ],
+)
+def test_MarkForDeployProcess_do_wait_for_deployment_waits_on_every_deploy_group(
+    mock_periodically_update_slack, failing_group, exception, expected_triggers
+):
+    async def fake_wait_for_deployment(deploy_group, **kwargs):
+        if deploy_group == failing_group:
+            raise exception
+
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
+        autospec=True,
+    ), patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.wait_for_deployment",
+        autospec=True,
+        side_effect=fake_wait_for_deployment,
+    ) as mock_wait_for_deployment:
+        mfdp = _make_rollback_process(["prod.canary"])
+        with patch.object(mfdp, "trigger", autospec=True) as mock_trigger, patch.object(
+            mfdp, "update_slack_thread", autospec=True
+        ), patch.object(
+            mfdp, "deploy_group_is_set_to_notify", autospec=True, return_value=False
+        ):
+            mfdp.do_wait_for_deployment(
+                "old_git_sha",
+                None,
+                None,
+                ["prod.non_canary", "prod.canary"],
+            )
+
+    waited_on = {
+        c.kwargs["deploy_group"]: c.kwargs
+        for c in mock_wait_for_deployment.call_args_list
+    }
+    assert set(waited_on) == {"prod.non_canary", "prod.canary"}
+    # only our own deploy group reports progress, and the other one looks up its own instances
+    assert waited_on["prod.non_canary"]["progress"] is mfdp.progress
+    assert waited_on["prod.canary"]["progress"] is None
+    assert waited_on["prod.canary"]["instance_configs_per_cluster"] is None
+    assert [c.args[0] for c in mock_trigger.call_args_list] == expected_triggers
+
+
+def test_MarkForDeployProcess_on_exit_rolling_back_stops_waiting_on_every_deploy_group(
+    mock_periodically_update_slack,
+):
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
+        autospec=True,
+    ):
+        mfdp = _make_rollback_process(["prod.canary"])
+    mfdp.rolled_back_prior_groups = ["prod.canary"]
+    version = mark_for_deployment.DeploymentVersion(
+        sha="old_git_sha", image_version=None
+    )
+    tasks = {
+        group: MagicMock(spec=asyncio.Task)
+        for group in ["prod.non_canary", "prod.canary"]
+    }
+    mfdp.wait_for_deployment_tasks = {
+        (group, version): task for group, task in tasks.items()
+    }
+
+    mfdp.on_exit_rolling_back()
+
+    for task in tasks.values():
+        task.cancel.assert_called_once_with()
+    assert mfdp.wait_for_deployment_tasks == {}
+
+
+@pytest.mark.parametrize(
+    "rolled_back_prior_groups,expected_args",
+    [
+        ([], ("old_git_sha", None, None)),
+        (
+            ["prod.canary"],
+            ("old_git_sha", None, None, ["prod.non_canary", "prod.canary"]),
+        ),
+    ],
+)
+def test_MarkForDeployProcess_on_enter_rolling_back_waits_on_prior_groups_only_if_any(
+    mock_periodically_update_slack, rolled_back_prior_groups, expected_args
+):
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
+        autospec=True,
+    ), patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.Thread", autospec=True
+    ) as mock_thread:
+        mfdp = _make_rollback_process(["prod.canary"])
+        mfdp.rolled_back_prior_groups = rolled_back_prior_groups
+        mfdp.on_enter_rolling_back()
+
+    assert mock_thread.call_args.kwargs["args"] == expected_args
+    mock_thread.return_value.start.assert_called_once_with()
