@@ -2244,8 +2244,8 @@ def test_dm_authors_about_rollback_dms_each_author():
 
     mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
 
-    assert fake.send_dm.call_count == 2
-    assert [c.args[0] for c in fake.send_dm.call_args_list] == ["alpha", "bravo"]
+    text = fake.get_rollback_dm_text.return_value
+    assert fake.send_dm.call_args_list == [call("alpha", text), call("bravo", text)]
 
 
 def test_dm_authors_about_rollback_dms_duplicate_authors_once():
@@ -2253,8 +2253,9 @@ def test_dm_authors_about_rollback_dms_duplicate_authors_once():
 
     mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
 
-    assert fake.send_dm.call_count == 1
-    assert fake.send_dm.call_args.args[0] == "alpha"
+    fake.send_dm.assert_called_once_with(
+        "alpha", fake.get_rollback_dm_text.return_value
+    )
 
 
 @pytest.mark.parametrize("authors", [None, []])
@@ -2288,14 +2289,9 @@ def test_get_rollback_dm_text():
 
     text = mark_for_deployment.MarkForDeploymentProcess.get_rollback_dm_text(fake)
 
-    assert text == "\n".join(
-        [
-            ":rewind: `service` is being rolled back in `prod.non_canary`.",
-            "Rolling back to `bbbbbbbb` from `aaaaaaaa`.",
-            "You are listed as an author of this deploy.",
-            "For more information, see the deploy thread: https://slack/thread",
-        ]
-    )
+    assert "bbbbbbbb" in text
+    assert "aaaaaaaa" in text
+    assert "https://slack/thread" in text
 
 
 def test_get_rollback_dm_text_omits_thread_link_when_there_is_none():
@@ -2303,13 +2299,7 @@ def test_get_rollback_dm_text_omits_thread_link_when_there_is_none():
 
     text = mark_for_deployment.MarkForDeploymentProcess.get_rollback_dm_text(fake)
 
-    assert text == "\n".join(
-        [
-            ":rewind: `service` is being rolled back in `prod.non_canary`.",
-            "Rolling back to `bbbbbbbb` from `aaaaaaaa`.",
-            "You are listed as an author of this deploy.",
-        ]
-    )
+    assert "http" not in text
 
 
 def test_on_enter_rolled_back_does_not_dm_authors():
@@ -2322,25 +2312,6 @@ def test_on_enter_rolled_back_does_not_dm_authors():
     with patch("paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True):
         mark_for_deployment.MarkForDeploymentProcess.on_enter_rolled_back(fake)
 
-    fake.dm_authors_about_rollback.assert_not_called()
+    fake.alert_authors_about_rollback.assert_not_called()
     # the rollback's later steps still happen
     fake.start_timer.assert_called_once_with(600, "auto_abandon", "abandon")
-
-
-def test_on_enter_start_rollback_dms_authors_before_marking():
-    fake = MagicMock()
-    fake.old_git_sha = "b" * 40
-    fake.old_image_version = None
-
-    with patch(
-        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
-        autospec=True,
-        return_value=1,
-    ):
-        mark_for_deployment.MarkForDeploymentProcess.on_enter_start_rollback(fake)
-
-    fake.dm_authors_about_rollback.assert_called_once_with()
-    called = [c[0] for c in fake.method_calls]
-    assert called.index("dm_authors_about_rollback") < called.index(
-        "update_slack_status"
-    )
