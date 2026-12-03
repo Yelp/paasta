@@ -240,13 +240,19 @@ POD_EVENT_WINDOW_S = 300
 AUTOSCALING_OVERRIDES_CONFIGMAP_NAME = "paasta-autoscaling-overrides"
 AUTOSCALING_OVERRIDES_CONFIGMAP_NAMESPACE = "paasta"
 
+
+class ResourceFieldRef(NamedTuple):
+    resource: str
+    divisor: str
+
+
 # Env vars that the kubelet fills in from the main container's resources when
-# it starts the container, as name -> (resource, divisor). A VPA sets those
-# resources on each new pod, so these report the VPA's values. Kubernetes only
-# accepts a cpu divisor of "1" or "1m", so cpus come out rounded up to whole cores.
-RESOURCE_ENV_VAR_FIELDS: Mapping[str, Tuple[str, str]] = {
-    "PAASTA_RESOURCE_CPUS": ("requests.cpu", "1"),
-    "PAASTA_RESOURCE_MEM": ("limits.memory", "1Mi"),
+# it starts the container. A VPA sets those resources on each new pod, so these
+# report the VPA's values. Kubernetes only accepts a cpu divisor of "1" or "1m",
+# so cpus come out rounded up to whole cores.
+RESOURCE_FIELD_REF_ENV_VARS: Mapping[str, ResourceFieldRef] = {
+    "PAASTA_RESOURCE_CPUS": ResourceFieldRef(resource="requests.cpu", divisor="1"),
+    "PAASTA_RESOURCE_MEM": ResourceFieldRef(resource="limits.memory", divisor="1Mi"),
 }
 
 VPA_IN_PLACE_UPDATE_MODE = "InPlaceOrRecreate"
@@ -1289,31 +1295,41 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
     def get_container_env(self) -> Sequence[V1EnvVar]:
         secret_env_vars, shared_secret_env_vars = self.get_env_vars_that_use_secrets()
         ssm_secret_env_vars = self.get_ssm_secret_env_vars()
+        resource_env_vars = [
+            self.get_resource_env_var(name) for name in RESOURCE_FIELD_REF_ENV_VARS
+        ]
 
+        non_overridable_env_keys = {
+            *secret_env_vars,
+            *shared_secret_env_vars,
+            *RESOURCE_FIELD_REF_ENV_VARS,
+        }
         user_env = [
-            self.get_resource_env_var(name)
-            if name in RESOURCE_ENV_VAR_FIELDS
-            else V1EnvVar(name=name, value=value)
+            V1EnvVar(name=name, value=value)
             for name, value in self.get_env().items()
-            if name
-            not in list(secret_env_vars.keys()) + list(shared_secret_env_vars.keys())
+            if name not in non_overridable_env_keys
         ]
         user_env += self.get_kubernetes_secret_env_vars(
             secret_env_vars=secret_env_vars,
             shared_secret_env_vars=shared_secret_env_vars,
         )
 
-        return user_env + ssm_secret_env_vars + self.get_kubernetes_environment()  # type: ignore
+        return [
+            *user_env,
+            *ssm_secret_env_vars,
+            *resource_env_vars,
+            *self.get_kubernetes_environment(),
+        ]
 
     def get_resource_env_var(self, name: str) -> V1EnvVar:
-        resource, divisor = RESOURCE_ENV_VAR_FIELDS[name]
+        field_ref = RESOURCE_FIELD_REF_ENV_VARS[name]
         return V1EnvVar(
             name=name,
             value_from=V1EnvVarSource(
                 resource_field_ref=V1ResourceFieldSelector(
                     container_name=self.get_sanitised_instance_name(),
-                    resource=resource,
-                    divisor=divisor,
+                    resource=field_ref.resource,
+                    divisor=field_ref.divisor,
                 )
             ),
         )
@@ -2874,6 +2890,9 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
         except TypeError:  # any of the values can be None
             pass
 
+        # The VPA sets these resources on the pods itself, so a cpus or mem
+        # change in soa-configs shouldn't bounce the instance. Leave anything
+        # the VPA controls out of the hash.
         if vpa_controlled_resources:
             for container in ahash["spec"]["template"]["spec"]["containers"]:
                 if container["name"] != self.get_sanitised_instance_name():

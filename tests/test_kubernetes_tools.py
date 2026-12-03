@@ -890,6 +890,8 @@ class TestKubernetesDeploymentConfig:
             expected = [
                 V1EnvVar(name="mc", value="grindah"),
                 V1EnvVar(name="dj", value="beats"),
+                self.deployment.get_resource_env_var("PAASTA_RESOURCE_CPUS"),
+                self.deployment.get_resource_env_var("PAASTA_RESOURCE_MEM"),
                 V1EnvVar(name="manager", value="chabuddy"),
             ]
             assert expected == self.deployment.get_container_env()
@@ -914,6 +916,7 @@ class TestKubernetesDeploymentConfig:
             return_value=[],
         ):
             assert self.deployment.get_container_env() == [
+                V1EnvVar(name="PAASTA_RESOURCE_DISK", value="1024"),
                 V1EnvVar(
                     name="PAASTA_RESOURCE_CPUS",
                     value_from=V1EnvVarSource(
@@ -932,7 +935,6 @@ class TestKubernetesDeploymentConfig:
                         )
                     ),
                 ),
-                V1EnvVar(name="PAASTA_RESOURCE_DISK", value="1024"),
             ]
 
     def test_get_kubernetes_environment(self):
@@ -5286,7 +5288,7 @@ def test_warning_big_bounce_default_config():
             job_config.format_kubernetes_app().spec.template.metadata.labels[
                 "paasta.yelp.com/config_sha"
             ]
-            == "configcc0afcbd"
+            == "config8e73dc37"
         ), "If this fails, just change the constant in this test, but be aware that deploying this change will cause every service to bounce!"
 
 
@@ -5345,11 +5347,13 @@ def test_vpa_resized_instance_does_not_bounce_on_resource_change():
         return_value=ServiceNamespaceConfig(),
         autospec=True,
     ):
-        assert config_sha({}, off) == "configcc0afcbd"
-        assert config_sha({"cpus": 2, "mem": 2048}, off) != "configcc0afcbd"
+        # Same hash as test_warning_big_bounce_default_config, so it's fine to
+        # update both when a change adds to what goes into the config hash.
+        assert config_sha({}, off) == "config8e73dc37"
+        assert config_sha({"cpus": 2, "mem": 2048}, off) != "config8e73dc37"
 
         resized = config_sha({}, in_place)
-        assert resized != "configcc0afcbd"
+        assert resized != "config8e73dc37"
         assert config_sha({"cpus": 2, "mem": 2048}, in_place) == resized
         assert config_sha({"disk": 2048}, in_place) != resized
 
@@ -5404,7 +5408,7 @@ def test_warning_big_bounce_routable_pod():
             job_config.format_kubernetes_app().spec.template.metadata.labels[
                 "paasta.yelp.com/config_sha"
             ]
-            == "configb6e06349"
+            == "configb5832df5"
         ), "If this fails, just change the constant in this test, but be aware that deploying this change will cause every smartstack-registered service to bounce!"
 
 
@@ -5459,7 +5463,7 @@ def test_warning_big_bounce_common_config():
             job_config.format_kubernetes_app().spec.template.metadata.labels[
                 "paasta.yelp.com/config_sha"
             ]
-            == "config97bf715e"
+            == "config9b5856be"
         ), "If this fails, just change the constant in this test, but be aware that deploying this change will cause every service to bounce!"
 
 
