@@ -2390,7 +2390,7 @@ def test_MarkForDeployProcess_start_rollback_remembers_only_marked_prior_groups(
             mfdp.on_enter_start_rollback()
 
     # prod.broken failed to roll back, so there is nothing to wait on for it
-    assert mfdp.rolled_back_prior_groups == ["prod.canary", "prod.other"]
+    assert mfdp.rolled_back_groups == ["prod.canary", "prod.other"]
 
 
 @pytest.mark.parametrize(
@@ -2450,7 +2450,7 @@ def test_MarkForDeployProcess_on_exit_rolling_back_stops_waiting_on_every_deploy
         autospec=True,
     ):
         mfdp = _make_rollback_process(["prod.canary"])
-    mfdp.rolled_back_prior_groups = ["prod.canary"]
+    mfdp.rolled_back_groups = ["prod.canary"]
     version = mark_for_deployment.DeploymentVersion(
         sha="old_git_sha", image_version=None
     )
@@ -2470,7 +2470,7 @@ def test_MarkForDeployProcess_on_exit_rolling_back_stops_waiting_on_every_deploy
 
 
 @pytest.mark.parametrize(
-    "rolled_back_prior_groups,expected_args",
+    "rolled_back_groups,expected_args",
     [
         ([], ("old_git_sha", None, None)),
         (
@@ -2480,7 +2480,7 @@ def test_MarkForDeployProcess_on_exit_rolling_back_stops_waiting_on_every_deploy
     ],
 )
 def test_MarkForDeployProcess_on_enter_rolling_back_waits_on_prior_groups_only_if_any(
-    mock_periodically_update_slack, rolled_back_prior_groups, expected_args
+    mock_periodically_update_slack, rolled_back_groups, expected_args
 ):
     with patch(
         "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
@@ -2489,7 +2489,7 @@ def test_MarkForDeployProcess_on_enter_rolling_back_waits_on_prior_groups_only_i
         "paasta_tools.cli.cmds.mark_for_deployment.Thread", autospec=True
     ) as mock_thread:
         mfdp = _make_rollback_process(["prod.canary"])
-        mfdp.rolled_back_prior_groups = rolled_back_prior_groups
+        mfdp.rolled_back_groups = rolled_back_groups
         mfdp.on_enter_rolling_back()
 
     assert mock_thread.call_args.kwargs["args"] == expected_args

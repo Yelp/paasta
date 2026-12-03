@@ -920,7 +920,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             "paasta.mark_for_deployment"
         ),
     ) -> None:
-        self.additional_rollback_groups = additional_rollback_groups
+        self.additional_rollback_groups: List[str] = additional_rollback_groups or []
         self.service = service
         self.deploy_info = deploy_info
         self.deploy_group = deploy_group
@@ -1005,7 +1005,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             Tuple[str, DeploymentVersion], asyncio.Task
         ] = {}
         # the additional_rollback_groups that were successfully marked for the old version, and so are worth waiting on
-        self.rolled_back_prior_groups: List[str] = []
+        self.rolled_back_groups: List[str] = []
 
         # Track which instances are currently crashlooping (by (cluster, instance) key).
         # We trigger rollback as soon as any instance reports all pods crashlooping.
@@ -1640,9 +1640,10 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         # auto_certify can only certify from deployed: once we've left (e.g., to roll back), it must not fire
         self.cancel_timer(trigger="auto_certify")
 
-    def roll_back_deploy_group(self, deploy_group: str) -> int:
-        """Marks deploy_group for the old version and tags the bad one as rolled back. Returns the
-        mark_for_deployment return code; a failure to create the rollback tag is only a warning."""
+    def roll_back_deploy_group(self, deploy_group: Optional[str] = None) -> int:
+        """Marks deploy_group (by default, our own) for the old version and tags the bad one as rolled back.
+        Returns the mark_for_deployment return code; a failure to create the rollback tag is only a warning."""
+        deploy_group = deploy_group or self.deploy_group
         return_code = mark_for_deployment(
             git_url=self.git_url,
             deploy_group=deploy_group,
@@ -1678,9 +1679,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.update_slack_status(
             f"Rolling back ({self.deploy_group}) to {self.old_deployment_version}"
         )
-        self.mark_for_deployment_return_code = self.roll_back_deploy_group(
-            self.deploy_group
-        )
+        self.mark_for_deployment_return_code = self.roll_back_deploy_group()
 
         if self.mark_for_deployment_return_code != 0:
             self.trigger("mfd_failed")
@@ -1694,8 +1693,8 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                 )
             )
 
-            self.rolled_back_prior_groups = []
-            for prior_group in self.additional_rollback_groups or []:
+            self.rolled_back_groups = []
+            for prior_group in self.additional_rollback_groups:
                 if prior_group == self.deploy_group:
                     continue
                 if self.roll_back_deploy_group(prior_group) != 0:
@@ -1703,7 +1702,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                         f"WARNING: Failed to roll back prior deploy group `{prior_group}`."
                     )
                     continue
-                self.rolled_back_prior_groups.append(prior_group)
+                self.rolled_back_groups.append(prior_group)
                 self.update_slack_thread(
                     f"Marked `{self.old_git_sha[:8]}` for {prior_group}."
                 )
@@ -1720,8 +1719,8 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                 self.old_image_version,
                 self.rollback_type,
             )
-            if self.rolled_back_prior_groups:
-                args += ([self.deploy_group, *self.rolled_back_prior_groups],)
+            if self.rolled_back_groups:
+                args += ([self.deploy_group, *self.rolled_back_groups],)
             thread = Thread(
                 target=self.do_wait_for_deployment,
                 args=args,
@@ -1734,7 +1733,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.cancel_timer(trigger="auto_abandon")
 
     def on_exit_rolling_back(self) -> None:
-        for deploy_group in [self.deploy_group, *self.rolled_back_prior_groups]:
+        for deploy_group in [self.deploy_group, *self.rolled_back_groups]:
             self.stop_waiting_for_deployment(
                 self.old_git_sha, self.old_image_version, deploy_group
             )
