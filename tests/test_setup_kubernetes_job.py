@@ -7,7 +7,6 @@ from unittest import mock
 import pytest
 from kubernetes.client import V1Deployment
 from kubernetes.client import V1StatefulSet
-from kubernetes.client.rest import ApiException
 from pytest import raises
 
 from paasta_tools.eks_tools import EksDeploymentConfig
@@ -17,7 +16,6 @@ from paasta_tools.kubernetes_tools import InvalidKubernetesConfig
 from paasta_tools.kubernetes_tools import KubeDeployment
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfigDict
-from paasta_tools.kubernetes_tools import VpaSpec
 from paasta_tools.setup_kubernetes_job import create_application_object
 from paasta_tools.setup_kubernetes_job import get_kubernetes_deployment_config
 from paasta_tools.setup_kubernetes_job import get_service_instances_with_valid_names
@@ -52,10 +50,6 @@ def test_main_logging():
     ), mock.patch(
         "paasta_tools.setup_kubernetes_job.setup_kube_deployments", autospec=True
     ) as mock_setup_kube_deployments, mock.patch(
-        "paasta_tools.setup_kubernetes_job.get_vpa_specs_by_target",
-        autospec=True,
-        return_value={},
-    ), mock.patch(
         "paasta_tools.setup_kubernetes_job.logging", autospec=True
     ) as mock_logging:
         mock_setup_kube_deployments.return_value = True
@@ -129,11 +123,7 @@ def test_main(mock_kube_deploy_config, eks_flag):
         "paasta_tools.setup_kubernetes_job.get_hpa_overrides",
         autospec=True,
         return_value={},
-    ) as mock_get_hpa_overrides, mock.patch(
-        "paasta_tools.setup_kubernetes_job.get_vpa_specs_by_target",
-        autospec=True,
-        return_value={("paastasvc-my-service", "my-service-my-instance"): {}},
-    ) as mock_get_vpa_specs_by_target:
+    ) as mock_get_hpa_overrides:
         mock_setup_kube_deployments.return_value = True
         mock_metrics_interface = mock_get_metrics_interface.return_value
         mock_parse_args.return_value.eks = eks_flag
@@ -153,7 +143,6 @@ def test_main(mock_kube_deploy_config, eks_flag):
             metrics_interface=mock_metrics_interface,
             eks=mock_parse_args.return_value.eks,
             hpa_overrides=mock_get_hpa_overrides.return_value,
-            vpa_specs=mock_get_vpa_specs_by_target.return_value,
         )
         mock_setup_kube_deployments.return_value = False
         with raises(SystemExit) as e:
@@ -164,36 +153,6 @@ def test_main(mock_kube_deploy_config, eks_flag):
         with raises(SystemExit) as e:
             main()
         assert e.value.code == 1
-
-
-def test_main_vpa_list_fails():
-    with mock.patch(
-        "paasta_tools.setup_kubernetes_job.metrics_lib.get_metrics_interface",
-        autospec=True,
-    ), mock.patch(
-        "paasta_tools.setup_kubernetes_job.parse_args", autospec=True
-    ), mock.patch(
-        "paasta_tools.setup_kubernetes_job.KubeClient", autospec=True
-    ), mock.patch(
-        "paasta_tools.setup_kubernetes_job.get_hpa_overrides",
-        autospec=True,
-        return_value={},
-    ), mock.patch(
-        "paasta_tools.setup_kubernetes_job.get_vpa_specs_by_target",
-        autospec=True,
-        side_effect=ApiException(status=500),
-    ), mock.patch(
-        "paasta_tools.setup_kubernetes_job.get_kubernetes_deployment_config",
-        autospec=True,
-    ) as mock_get_kubernetes_deployment_config, mock.patch(
-        "paasta_tools.setup_kubernetes_job.setup_kube_deployments", autospec=True
-    ) as mock_setup_kube_deployments:
-        with raises(SystemExit) as e:
-            main()
-
-        assert e.value.code == 1
-        assert not mock_get_kubernetes_deployment_config.called
-        assert not mock_setup_kube_deployments.called
 
 
 def test_get_service_instances_with_valid_names():
@@ -408,12 +367,8 @@ def test_create_application_object(eks_flag, mock_service_config):
             soa_dir="/nail/blah",
             service_instance_config=service_config,
             eks=eks_flag,
-            vpa_spec=mock.sentinel.vpa_spec,
         )
 
-        service_config.format_kubernetes_app.assert_called_with(
-            vpa_spec=mock.sentinel.vpa_spec
-        )
         mock_deployment_wrapper.assert_called_with(mock_deploy, hpa_override=None)
 
         mock_deploy = mock.MagicMock(spec=V1StatefulSet)
@@ -456,49 +411,6 @@ def test_create_application_object(eks_flag, mock_service_config):
         assert not mock_stateful_set_wrapper.called
 
 
-def test_setup_kube_deployments_looks_up_vpa_spec():
-    vpa_spec = {"targetRef": {"kind": "Deployment", "name": "kurupt-fm"}}
-    fm = KubernetesDeploymentConfig(
-        service="kurupt",
-        instance="fm",
-        cluster="fake_cluster",
-        config_dict={},
-        branch_dict=None,
-    )
-    garage = KubernetesDeploymentConfig(
-        service="kurupt",
-        instance="garage",
-        cluster="fake_cluster",
-        config_dict={},
-        branch_dict=None,
-    )
-    with mock.patch(
-        "paasta_tools.setup_kubernetes_job.create_application_object",
-        autospec=True,
-        return_value=(False, None),
-    ) as mock_create_application_object, mock.patch(
-        "paasta_tools.setup_kubernetes_job.list_all_paasta_deployments",
-        autospec=True,
-        return_value=[],
-    ):
-        setup_kube_deployments(
-            kube_client=mock.Mock(),
-            service_instance_configs_list=[(True, fm), (True, garage)],
-            cluster="fake_cluster",
-            soa_dir="/nail/blah",
-            vpa_specs={
-                ("paastasvc-kurupt", "kurupt-fm"): vpa_spec,
-                ("paastasvc-other", "kurupt-garage"): vpa_spec,
-            },
-        )
-
-    vpa_spec_by_instance = {
-        c.kwargs["service_instance_config"].instance: c.kwargs["vpa_spec"]
-        for c in mock_create_application_object.call_args_list
-    }
-    assert vpa_spec_by_instance == {"fm": vpa_spec, "garage": None}
-
-
 @pytest.mark.parametrize(
     "mock_kube_deploy_config, eks_flag",
     [
@@ -537,7 +449,6 @@ def test_setup_kube_deployment_create_update(mock_kube_deploy_config, eks_flag):
         service_instance_config,
         eks,
         hpa_override,
-        vpa_spec,
     ):
         fake_app = mock.MagicMock(spec=Application)
         fake_app.kube_deployment = KubeDeployment(
@@ -1107,7 +1018,6 @@ def test_setup_kube_deployments_does_git_sha_changes_first():
             service_instance_config: KubernetesDeploymentConfig,
             eks: bool = False,
             hpa_override: Optional[HpaOverride] = None,
-            vpa_spec: Optional[VpaSpec] = None,
         ):
             if service_instance_config.instance == "garage":
                 return (True, garage_app)

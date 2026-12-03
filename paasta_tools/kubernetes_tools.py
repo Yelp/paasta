@@ -252,7 +252,6 @@ RESOURCE_ENV_VAR_FIELDS: Mapping[str, Tuple[str, str]] = {
 VPA_IN_PLACE_UPDATE_MODE = "InPlaceOrRecreate"
 VPA_RESOURCES: FrozenSet[str] = frozenset({"cpu", "memory"})
 VpaSpec = Mapping[str, Any]
-VpaSpecs = Mapping[Tuple[str, str], VpaSpec]
 
 TEMPLATEABLE_PROVIDERS = {
     METRICS_PROVIDER_PISCINA,
@@ -2292,9 +2291,7 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
         )
         return complete_config
 
-    def format_kubernetes_app(
-        self, vpa_spec: Optional[VpaSpec] = None
-    ) -> Union[V1Deployment, V1StatefulSet]:
+    def format_kubernetes_app(self) -> Union[V1Deployment, V1StatefulSet]:
         """Create the configuration that will be passed to the Kubernetes REST API."""
 
         try:
@@ -2363,7 +2360,7 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
                 self.sanitize_for_config_hash(
                     complete_config,
                     vpa_controlled_resources=self.get_vpa_controlled_resources(
-                        vpa_spec, kind=complete_config.kind
+                        self.get_vpa_spec(), kind=complete_config.kind
                     ),
                 ),
                 force_bounce=self.get_force_bounce(),
@@ -2790,6 +2787,25 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
         if "instance" in condition:
             labels[PAASTA_ATTRIBUTE_PREFIX + "instance"] = condition.get("instance")
         return V1LabelSelector(match_labels=labels) if labels else None
+
+    def get_vpa_spec(self) -> Optional[VpaSpec]:
+        """Returns the spec of the VPA that targets this instance, if there is one."""
+        try:
+            vpas = KubeClient().custom.list_namespaced_custom_object(
+                group="autoscaling.k8s.io",
+                version="v1",
+                namespace=self.get_namespace(),
+                plural="verticalpodautoscalers",
+            )
+        except ApiException as e:
+            # the cluster doesn't have the VPA CRD
+            if e.status == 404:
+                return None
+            raise
+        for vpa in vpas["items"]:
+            if vpa["spec"]["targetRef"]["name"] == self.get_sanitised_deployment_name():
+                return vpa["spec"]
+        return None
 
     def get_vpa_controlled_resources(
         self, vpa_spec: Optional[VpaSpec], kind: str
@@ -5047,23 +5063,6 @@ def get_kubernetes_secret_volumes(
                 ] = secret_contents
 
     return secret_volumes
-
-
-def get_vpa_specs_by_target(kube_client: KubeClient) -> VpaSpecs:
-    try:
-        vpas = kube_client.custom.list_cluster_custom_object(
-            group="autoscaling.k8s.io",
-            version="v1",
-            plural="verticalpodautoscalers",
-        )
-    except ApiException as e:
-        if e.status == 404:
-            return {}
-        raise
-    return {
-        (vpa["metadata"]["namespace"], vpa["spec"]["targetRef"]["name"]): vpa["spec"]
-        for vpa in vpas["items"]
-    }
 
 
 def get_namespaced_configmap(

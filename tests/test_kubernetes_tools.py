@@ -1693,7 +1693,11 @@ class TestKubernetesDeploymentConfig:
         ) as mock_get_pod_template_spec, mock.patch(
             "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_kubernetes_metadata",
             autospec=True,
-        ) as mock_get_kubernetes_metadata:
+        ) as mock_get_kubernetes_metadata, mock.patch(
+            "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_vpa_spec",
+            autospec=True,
+            return_value=None,
+        ):
             mock_get_persistent_volumes.return_value = []
             ret = self.deployment.format_kubernetes_app()
             assert mock_load_system_config.called
@@ -3521,6 +3525,48 @@ class TestKubernetesDeploymentConfig:
             == expected
         )
 
+    def test_get_vpa_spec(self):
+        target = {"targetRef": {"kind": "Deployment", "name": "kurupt-fm"}}
+        other = {"targetRef": {"kind": "Deployment", "name": "kurupt-garage"}}
+        with mock.patch(
+            "paasta_tools.kubernetes_tools.KubeClient", autospec=True
+        ) as mock_kube_client:
+            custom = mock.Mock(spec=kube_client.CustomObjectsApi)
+            mock_kube_client.return_value.custom = custom
+            custom.list_namespaced_custom_object.return_value = {
+                "items": [{"spec": other}, {"spec": target}]
+            }
+
+            assert self.deployment.get_vpa_spec() == target
+            custom.list_namespaced_custom_object.assert_called_once_with(
+                group="autoscaling.k8s.io",
+                version="v1",
+                namespace=self.deployment.get_namespace(),
+                plural="verticalpodautoscalers",
+            )
+
+            custom.list_namespaced_custom_object.return_value = {
+                "items": [{"spec": other}]
+            }
+            assert self.deployment.get_vpa_spec() is None
+
+    @pytest.mark.parametrize("status,raises", [(404, False), (403, True)])
+    def test_get_vpa_spec_api_error(self, status, raises):
+        with mock.patch(
+            "paasta_tools.kubernetes_tools.KubeClient", autospec=True
+        ) as mock_kube_client:
+            custom = mock.Mock(spec=kube_client.CustomObjectsApi)
+            mock_kube_client.return_value.custom = custom
+            custom.list_namespaced_custom_object.side_effect = ApiException(
+                status=status
+            )
+
+            if raises:
+                with pytest.raises(ApiException):
+                    self.deployment.get_vpa_spec()
+            else:
+                assert self.deployment.get_vpa_spec() is None
+
     @pytest.mark.parametrize(
         "config_dict,expected",
         [
@@ -5231,6 +5277,10 @@ def test_warning_big_bounce_default_config():
         "paasta_tools.kubernetes_tools.load_service_namespace_config",
         return_value=ServiceNamespaceConfig(),
         autospec=True,
+    ), mock.patch(
+        "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_vpa_spec",
+        autospec=True,
+        return_value=None,
     ):
         assert (
             job_config.format_kubernetes_app().spec.template.metadata.labels[
@@ -5240,49 +5290,9 @@ def test_warning_big_bounce_default_config():
         ), "If this fails, just change the constant in this test, but be aware that deploying this change will cause every service to bounce!"
 
 
-def test_get_vpa_specs_by_target():
-    in_place = {
-        "targetRef": {"kind": "Deployment", "name": "kurupt-fm"},
-        "updatePolicy": {"updateMode": "InPlaceOrRecreate"},
-    }
-    off = {
-        "targetRef": {"kind": "StatefulSet", "name": "kurupt-garage"},
-        "updatePolicy": {"updateMode": "Off"},
-    }
-    mock_client = mock.Mock()
-    mock_client.custom.list_cluster_custom_object.return_value = {
-        "items": [
-            {"metadata": {"namespace": "paastasvc-kurupt"}, "spec": in_place},
-            {"metadata": {"namespace": "paastasvc-kurupt"}, "spec": off},
-        ]
-    }
-
-    assert kubernetes_tools.get_vpa_specs_by_target(mock_client) == {
-        ("paastasvc-kurupt", "kurupt-fm"): in_place,
-        ("paastasvc-kurupt", "kurupt-garage"): off,
-    }
-    mock_client.custom.list_cluster_custom_object.assert_called_once_with(
-        group="autoscaling.k8s.io",
-        version="v1",
-        plural="verticalpodautoscalers",
-    )
-
-
-@pytest.mark.parametrize("status,raises", [(404, False), (403, True)])
-def test_get_vpa_specs_by_target_api_error(status, raises):
-    mock_client = mock.Mock()
-    mock_client.custom.list_cluster_custom_object.side_effect = ApiException(
-        status=status
-    )
-
-    if raises:
-        with pytest.raises(ApiException):
-            kubernetes_tools.get_vpa_specs_by_target(mock_client)
-    else:
-        assert kubernetes_tools.get_vpa_specs_by_target(mock_client) == {}
-
-
 def test_vpa_resized_instance_does_not_bounce_on_resource_change():
+    # format_kubernetes_app() takes no VPA argument, so every caller (including
+    # max_all_k8s_services) gets the same VPA-aware hash.
     def config_sha(config_dict, vpa_spec):
         job_config = kubernetes_tools.KubernetesDeploymentConfig(
             service="service",
@@ -5297,9 +5307,12 @@ def test_vpa_resized_instance_does_not_bounce_on_resource_change():
                 "desired_state": "start",
             },
         )
-        return job_config.format_kubernetes_app(
-            vpa_spec=vpa_spec
-        ).spec.template.metadata.labels["paasta.yelp.com/config_sha"]
+        with mock.patch.object(
+            job_config, "get_vpa_spec", autospec=True, return_value=vpa_spec
+        ):
+            return job_config.format_kubernetes_app().spec.template.metadata.labels[
+                "paasta.yelp.com/config_sha"
+            ]
 
     off = {"targetRef": {"kind": "Deployment"}, "updatePolicy": {"updateMode": "Off"}}
     in_place = {
@@ -5382,6 +5395,10 @@ def test_warning_big_bounce_routable_pod():
         "paasta_tools.kubernetes_tools.load_service_namespace_config",
         return_value=ServiceNamespaceConfig({"proxy_port": 1}),
         autospec=True,
+    ), mock.patch(
+        "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_vpa_spec",
+        autospec=True,
+        return_value=None,
     ):
         assert (
             job_config.format_kubernetes_app().spec.template.metadata.labels[
@@ -5433,6 +5450,10 @@ def test_warning_big_bounce_common_config():
         "paasta_tools.kubernetes_tools.load_service_namespace_config",
         return_value=ServiceNamespaceConfig(),
         autospec=True,
+    ), mock.patch(
+        "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_vpa_spec",
+        autospec=True,
+        return_value=None,
     ):
         assert (
             job_config.format_kubernetes_app().spec.template.metadata.labels[

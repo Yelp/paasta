@@ -45,11 +45,8 @@ from paasta_tools.kubernetes_tools import HpaOverride
 from paasta_tools.kubernetes_tools import InvalidKubernetesConfig
 from paasta_tools.kubernetes_tools import KubeClient
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
-from paasta_tools.kubernetes_tools import VpaSpec
-from paasta_tools.kubernetes_tools import VpaSpecs
 from paasta_tools.kubernetes_tools import ensure_namespace
 from paasta_tools.kubernetes_tools import get_namespaced_configmap
-from paasta_tools.kubernetes_tools import get_vpa_specs_by_target
 from paasta_tools.kubernetes_tools import list_all_paasta_deployments
 from paasta_tools.kubernetes_tools import load_kubernetes_service_config_no_cache
 from paasta_tools.metrics import metrics_lib
@@ -142,13 +139,6 @@ def main() -> None:
 
     hpa_overrides = get_hpa_overrides(kube_client)
 
-    try:
-        vpa_specs = get_vpa_specs_by_target(kube_client)
-    except Exception:
-        log.exception("Unable to list VerticalPodAutoscalers, not updating any apps")
-        timer.stop(tmp_dimensions={"result": 1})
-        sys.exit(1)
-
     # validate the service_instance names
     service_instances_with_valid_names = get_service_instances_with_valid_names(
         service_instances=args.service_instance_list
@@ -183,7 +173,6 @@ def main() -> None:
             metrics_interface=deploy_metrics,
             eks=args.eks,
             hpa_overrides=hpa_overrides,
-            vpa_specs=vpa_specs,
         )
     else:
         setup_kube_succeeded = False
@@ -364,7 +353,6 @@ def setup_kube_deployments(
     metrics_interface: metrics_lib.BaseMetrics = metrics_lib.NoMetrics("paasta"),
     eks: bool = False,
     hpa_overrides: Optional[Dict[str, Dict[str, HpaOverride]]] = None,
-    vpa_specs: Optional[VpaSpecs] = None,
 ) -> bool:
 
     if not service_instance_configs_list:
@@ -385,7 +373,6 @@ def setup_kube_deployments(
         ).append(deployment.deployment_version)
 
     hpa_overrides = hpa_overrides or {}
-    vpa_specs = vpa_specs or {}
 
     applications = [
         create_application_object(
@@ -395,12 +382,6 @@ def setup_kube_deployments(
             eks=eks,
             hpa_override=hpa_overrides.get(service_instance.service, {}).get(
                 service_instance.instance, None
-            ),
-            vpa_spec=vpa_specs.get(
-                (
-                    service_instance.get_namespace(),
-                    service_instance.get_sanitised_deployment_name(),
-                )
             ),
         )
         if service_instance
@@ -507,12 +488,9 @@ def create_application_object(
     service_instance_config: Union[KubernetesDeploymentConfig, EksDeploymentConfig],
     eks: bool = False,
     hpa_override: Optional[HpaOverride] = None,
-    vpa_spec: Optional[VpaSpec] = None,
 ) -> Tuple[bool, Optional[Application]]:
     try:
-        formatted_application = service_instance_config.format_kubernetes_app(
-            vpa_spec=vpa_spec
-        )
+        formatted_application = service_instance_config.format_kubernetes_app()
     except InvalidKubernetesConfig:
         log.error(traceback.format_exc())
         return False, None
