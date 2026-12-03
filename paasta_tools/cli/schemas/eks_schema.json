@@ -915,10 +915,10 @@
                                                 "port": {
                                                     "type": "integer"
                                                 },
-                                                "endPort": {
+                                                "end_port": {
                                                     "type": "integer",
                                                     "minimum": 1,
-                                                    "description": "Optional upper bound; with port, defines an inclusive range. Requires Kubernetes >= 1.25."
+                                                    "description": "Optional upper bound; with port, defines an inclusive range."
                                                 }
                                             }
                                         }
@@ -966,10 +966,10 @@
                                                 "port": {
                                                     "type": "integer"
                                                 },
-                                                "endPort": {
+                                                "end_port": {
                                                     "type": "integer",
                                                     "minimum": 1,
-                                                    "description": "Optional upper bound; with port, defines an inclusive range. Requires Kubernetes >= 1.25."
+                                                    "description": "Optional upper bound; with port, defines an inclusive range."
                                                 }
                                             }
                                         }

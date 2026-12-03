@@ -556,7 +556,7 @@ instance MAY have:
                 ports:
                   - protocol: TCP
                     port: 1025
-                    endPort: 65535
+                    end_port: 65535
             ingress:
               # allow internal traffic on 8080
               - from_cidrs:
@@ -573,8 +573,8 @@ instance MAY have:
     .. NOTE:: IPv6 addresses and domain names aren't supported yet.
 
     ``ports`` is optional. If you leave it out, the rule allows all ports. Each
-    port entry has ``protocol`` and ``port``; add ``endPort`` for an inclusive
-    range (``port: 1, endPort: 1000``).
+    port entry has ``protocol`` and ``port``; add ``end_port`` for an inclusive
+    range (``port: 1, end_port: 1000``).
 
     Under the hood, PaaSTA puts these rules into a Kubernetes NetworkPolicy.
 

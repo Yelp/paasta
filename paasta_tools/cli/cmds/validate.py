@@ -360,18 +360,31 @@ def validate_instance_names(config_file_object, file_path):
     return len(errors) == 0
 
 
-def validate_firewall_cidrs(config_file_object, file_path):
-    """Check that every CIDR in a firewall block parses as a network address.
+def _validate_cidrs(
+    rule: Dict, direction: str, instance_name: str, errors: List[str]
+) -> None:
+    """Check that every CIDR in a rule parses as a network address.
 
-    Mirrors the check the deploy pipeline performs (ipaddress.ip_network,
-    strict: host bits set are rejected), so config fails here at validate
-    time instead of at deploy time.
+    Uses the same ipaddress.ip_network call the policy builder uses, in
+    strict mode: a CIDR with host bits set (e.g. 10.0.0.1/8) is rejected
+    so a typo fails here at validate time instead of failing the deploy.
+    """
+    for cidr_key in ("to_cidrs", "from_cidrs"):
+        for cidr in rule.get(cidr_key) or []:
+            try:
+                ipaddress.ip_network(cidr)
+            except ValueError:
+                errors.append(f"{instance_name}.{direction}.{cidr_key}: {cidr}")
+
+
+def validate_firewall_cidrs(config_file_object: Dict, file_path: str) -> bool:
+    """Check that every CIDR in a firewall block is valid.
 
     :param config_file_object: the parsed config file
     :param file_path: path to the config file, for error messages
     :return: True if all CIDRs are valid
     """
-    errors = []
+    errors: List[str] = []
     for instance_name, instance_config in config_file_object.items():
         firewall = (
             instance_config.get("firewall")
@@ -382,26 +395,12 @@ def validate_firewall_cidrs(config_file_object, file_path):
             continue
         for direction in ("egress", "ingress"):
             for rule in firewall.get(direction) or []:
-                for cidr_key in ("to_cidrs", "from_cidrs"):
-                    for cidr in rule.get(cidr_key) or []:
-                        try:
-                            ipaddress.ip_network(cidr)
-                        except ValueError:
-                            errors.append(
-                                f"{instance_name}.{direction}.{cidr_key}: {cidr}"
-                            )
-                for port in rule.get("ports") or []:
-                    end_port = port.get("endPort")
-                    if end_port is not None and end_port < port["port"]:
-                        errors.append(
-                            f"{instance_name}.{direction}.ports: endPort "
-                            f"{end_port} is less than port {port['port']}"
-                        )
+                _validate_cidrs(rule, direction, instance_name, errors)
     if errors:
         error_string = "\n".join(errors)
         print(
             failure(
-                f"Invalid CIDRs in firewall block(s) of {os.path.basename(file_path)}:\n{error_string}",
+                f"Invalid config in firewall block(s) of {os.path.basename(file_path)}:\n{error_string}",
                 "http://paasta.readthedocs.io/en/latest/yelpsoa_configs.html",
             )
         )

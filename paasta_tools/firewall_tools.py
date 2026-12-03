@@ -39,7 +39,7 @@ FIREWALL_RULE_KEYS = {
 class FirewallPortDict(TypedDict, total=False):
     protocol: Literal["TCP", "UDP", "SCTP"]
     port: int
-    endPort: int
+    end_port: int
 
 
 class FirewallRuleDict(TypedDict, total=False):
@@ -164,7 +164,7 @@ def _network_policy_ports(rule: FirewallRuleDict) -> List[V1NetworkPolicyPort]:
             V1NetworkPolicyPort(
                 protocol=port["protocol"],
                 port=port["port"],
-                end_port=port.get("endPort"),
+                end_port=port.get("end_port"),
             )
         )
     return ports

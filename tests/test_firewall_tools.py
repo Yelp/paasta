@@ -25,6 +25,9 @@ from paasta_tools.kubernetes_tools import InvalidKubernetesConfig
 
 
 def test_create_network_policy():
+    # No spec: KubeClient's api groups (networking, policy, ...) are instance
+    # attributes assigned in __init__, invisible to class-based specs -- same
+    # as the existing KubeClient mocks in test_kubernetes_tools.py
     mock_client = mock.Mock()
     mock_policy = V1NetworkPolicy()
     create_network_policy(mock_client, mock_policy, "paasta")
@@ -57,7 +60,7 @@ def test_network_policy_ports_empty():
 def test_network_policy_ports_range():
     rule = {
         "to_cidrs": ["52.94.0.0/16"],
-        "ports": [{"protocol": "TCP", "port": 1, "endPort": 1000}],
+        "ports": [{"protocol": "TCP", "port": 1, "end_port": 1000}],
     }
     assert _network_policy_ports(rule) == [
         V1NetworkPolicyPort(protocol="TCP", port=1, end_port=1000)
