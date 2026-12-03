@@ -1124,7 +1124,6 @@ def test_rollback_validate_schema_invalid(mock_content, capsys):
     "lb_policy, hash_header, expected",
     (
         ("RING_HASH", "x-user-id", True),
-        ("MAGLEV", "hash_key_header", True),
         ("RING_HASH", "':authority'", True),
         ("RING_HASH", "''", False),
         ("RING_HASH", "1", False),

@@ -359,8 +359,7 @@
                 "properties": {
                     "lb_policy": {
                         "enum": [
-                            "RING_HASH",
-                            "MAGLEV"
+                            "RING_HASH"
                         ]
                     }
                 },
