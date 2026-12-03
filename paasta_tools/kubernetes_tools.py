@@ -102,6 +102,7 @@ from kubernetes.client import V1PreferredSchedulingTerm
 from kubernetes.client import V1Probe
 from kubernetes.client import V1ProjectedVolumeSource
 from kubernetes.client import V1ReplicaSet
+from kubernetes.client import V1ResourceFieldSelector
 from kubernetes.client import V1ResourceRequirements
 from kubernetes.client import V1RoleBinding
 from kubernetes.client import V1RoleRef
@@ -238,6 +239,15 @@ POD_EVENT_WINDOW_S = 300
 
 AUTOSCALING_OVERRIDES_CONFIGMAP_NAME = "paasta-autoscaling-overrides"
 AUTOSCALING_OVERRIDES_CONFIGMAP_NAMESPACE = "paasta"
+
+# Env vars that the kubelet fills in from the main container's resources when
+# it starts the container, as name -> (resource, divisor). A VPA sets those
+# resources on each new pod, so these report the VPA's values. Kubernetes only
+# accepts a cpu divisor of "1" or "1m", so cpus come out rounded up to whole cores.
+RESOURCE_ENV_VAR_FIELDS: Mapping[str, Tuple[str, str]] = {
+    "PAASTA_RESOURCE_CPUS": ("requests.cpu", "1"),
+    "PAASTA_RESOURCE_MEM": ("limits.memory", "1Mi"),
+}
 
 VPA_IN_PLACE_UPDATE_MODE = "InPlaceOrRecreate"
 VPA_RESOURCE_ENV_VARS = {
@@ -1286,7 +1296,9 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
         ssm_secret_env_vars = self.get_ssm_secret_env_vars()
 
         user_env = [
-            V1EnvVar(name=name, value=value)
+            self.get_resource_env_var(name)
+            if name in RESOURCE_ENV_VAR_FIELDS
+            else V1EnvVar(name=name, value=value)
             for name, value in self.get_env().items()
             if name
             not in list(secret_env_vars.keys()) + list(shared_secret_env_vars.keys())
@@ -1297,6 +1309,19 @@ class KubernetesDeploymentConfig(LongRunningServiceConfig):
         )
 
         return user_env + ssm_secret_env_vars + self.get_kubernetes_environment()  # type: ignore
+
+    def get_resource_env_var(self, name: str) -> V1EnvVar:
+        resource, divisor = RESOURCE_ENV_VAR_FIELDS[name]
+        return V1EnvVar(
+            name=name,
+            value_from=V1EnvVarSource(
+                resource_field_ref=V1ResourceFieldSelector(
+                    container_name=self.get_sanitised_instance_name(),
+                    resource=resource,
+                    divisor=divisor,
+                )
+            ),
+        )
 
     def get_kubernetes_secret_env_vars(
         self,

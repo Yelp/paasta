@@ -50,6 +50,7 @@ from kubernetes.client import V1PodTemplateSpec
 from kubernetes.client import V1PreferredSchedulingTerm
 from kubernetes.client import V1Probe
 from kubernetes.client import V1ProjectedVolumeSource
+from kubernetes.client import V1ResourceFieldSelector
 from kubernetes.client import V1ResourceRequirements
 from kubernetes.client import V1RoleBinding
 from kubernetes.client import V1RoleRef
@@ -897,6 +898,42 @@ class TestKubernetesDeploymentConfig:
                 secret_env_vars={"A": "SECRET(123)"},
                 shared_secret_env_vars={"B": "SHAREDSECRET(456)"},
             )
+
+    def test_get_container_env_reads_resources_from_main_container(self):
+        with mock.patch(
+            "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_env",
+            autospec=True,
+            return_value={
+                "PAASTA_RESOURCE_CPUS": "0.5",
+                "PAASTA_RESOURCE_MEM": "1024",
+                "PAASTA_RESOURCE_DISK": "1024",
+            },
+        ), mock.patch(
+            "paasta_tools.kubernetes_tools.KubernetesDeploymentConfig.get_kubernetes_environment",
+            autospec=True,
+            return_value=[],
+        ):
+            assert self.deployment.get_container_env() == [
+                V1EnvVar(
+                    name="PAASTA_RESOURCE_CPUS",
+                    value_from=V1EnvVarSource(
+                        resource_field_ref=V1ResourceFieldSelector(
+                            container_name="fm", resource="requests.cpu", divisor="1"
+                        )
+                    ),
+                ),
+                V1EnvVar(
+                    name="PAASTA_RESOURCE_MEM",
+                    value_from=V1EnvVarSource(
+                        resource_field_ref=V1ResourceFieldSelector(
+                            container_name="fm",
+                            resource="limits.memory",
+                            divisor="1Mi",
+                        )
+                    ),
+                ),
+                V1EnvVar(name="PAASTA_RESOURCE_DISK", value="1024"),
+            ]
 
     def test_get_kubernetes_environment(self):
         ret = self.deployment.get_kubernetes_environment()
@@ -5200,7 +5237,7 @@ def test_warning_big_bounce_default_config():
             job_config.format_kubernetes_app().spec.template.metadata.labels[
                 "paasta.yelp.com/config_sha"
             ]
-            == "config8c16e42b"
+            == "configcc0afcbd"
         ), "If this fails, just change the constant in this test, but be aware that deploying this change will cause every service to bounce!"
 
 
@@ -5296,11 +5333,11 @@ def test_vpa_resized_instance_does_not_bounce_on_resource_change():
         return_value=ServiceNamespaceConfig(),
         autospec=True,
     ):
-        assert config_sha({}, off) == "config8c16e42b"
-        assert config_sha({"cpus": 2, "mem": 2048}, off) != "config8c16e42b"
+        assert config_sha({}, off) == "configcc0afcbd"
+        assert config_sha({"cpus": 2, "mem": 2048}, off) != "configcc0afcbd"
 
         resized = config_sha({}, in_place)
-        assert resized != "config8c16e42b"
+        assert resized != "configcc0afcbd"
         assert config_sha({"cpus": 2, "mem": 2048}, in_place) == resized
         assert config_sha({"disk": 2048}, in_place) != resized
 
@@ -5351,7 +5388,7 @@ def test_warning_big_bounce_routable_pod():
             job_config.format_kubernetes_app().spec.template.metadata.labels[
                 "paasta.yelp.com/config_sha"
             ]
-            == "config31b524d4"
+            == "configb6e06349"
         ), "If this fails, just change the constant in this test, but be aware that deploying this change will cause every smartstack-registered service to bounce!"
 
 
@@ -5402,7 +5439,7 @@ def test_warning_big_bounce_common_config():
             job_config.format_kubernetes_app().spec.template.metadata.labels[
                 "paasta.yelp.com/config_sha"
             ]
-            == "config800d4a76"
+            == "config97bf715e"
         ), "If this fails, just change the constant in this test, but be aware that deploying this change will cause every service to bounce!"
 
 
