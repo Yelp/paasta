@@ -1026,6 +1026,19 @@ Routing and Reliability
    in seconds, defaults to 60.
  * ``lb_policy``: Envoy `lb_policy <https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/cluster/v3/cluster.proto#envoy-v3-api-enum-config-cluster-v3-cluster-lbpolicy>`_
     Defaults to `"ROUND_ROBIN"`.
+ * ``hash_header``: The name of the request header whose value is hashed to
+   pick an upstream host, so requests with the same header value consistently
+   go to the same host. Requires ``lb_policy`` to be ``RING_HASH``
+
+   If ``lb_policy`` is ``RING_HASH`` and ``hash_header`` is not
+   set, the ``hash_key_header`` header is hashed by default. Setting
+   ``hash_header`` replaces this default. Requests without the hashed header are
+   sent to a random host.
+
+   Example::
+
+     lb_policy: RING_HASH
+     hash_header: x-user-id
  * ``endpoint_timeouts``: Allows you to specify non-default server timeouts for
    specific endpoints. This is useful for when there is a long running endpoint
    that requires a large timeout value but you would like to keep the default
