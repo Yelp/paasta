@@ -271,7 +271,10 @@ class Application(ABC):
     ) -> Optional[V1NetworkPolicy]:
         firewall_config = self.soa_config.get_firewall_config()
         if not firewall_config:
-            return None  # no block, no policy
+            # No block means no policy: remove any left over from a removed
+            # firewall block, so dropping the config drops its policy too
+            self.delete_network_policy(kube_client)
+            return None
         system_paasta_config = load_system_paasta_config()
         policy = network_policy_for_service_instance(
             service=self.kube_deployment.service,

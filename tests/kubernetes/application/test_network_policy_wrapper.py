@@ -181,6 +181,22 @@ def test_ensure_network_policy_noop_without_firewall_block(
     mock_client.networking.create_namespaced_network_policy.assert_not_called()
 
 
+def test_ensure_network_policy_deletes_orphaned_policy_without_block(
+    mock_load_system_paasta_config,
+):
+    # Removing the firewall block must remove its old policy, or it keeps
+    # enforcing stale rules forever
+    mock_client = mock.MagicMock()
+
+    app = _make_app(None)
+    Application.ensure_network_policy(
+        self=app, kube_client=mock_client, namespace="paasta"
+    )
+
+    app.delete_network_policy.assert_called_once_with(mock_client)
+    mock_client.networking.create_namespaced_network_policy.assert_not_called()
+
+
 def test_delete_network_policy(
     mock_load_system_paasta_config,
 ):
