@@ -41,15 +41,17 @@ election uses ZooKeeper even when the queue is in memory.
 
 Two queue options are available:
 
-* **In memory (default):** ``deployd_use_zk_queue: false``. Entries are lost on
-  restart or leader failover, and the new leader starts empty. This is the
-  simplest option for an initial rollout.
-* **ZooKeeper:** ``deployd_use_zk_queue: true``. Persistent entries survive
-  restart or failover. Ephemeral per-entry locks prevent concurrent consumers
-  from taking the same entry. Success removes the entry and its lock; an
-  exception or lost session leaves the entry available for another worker. Set
-  the same ``deployd_zk_queue_path`` on every candidate and use cluster-specific
-  queue and leader paths if clusters share a ZooKeeper namespace.
+* **ZooKeeper (default):** ``deployd_use_zk_queue: true``. Persistent entries
+  survive restart or failover. Ephemeral per-entry locks prevent concurrent
+  consumers from taking the same entry. Success removes the entry and its lock;
+  an exception or lost session leaves the entry available for another worker.
+  Set the same ``deployd_zk_queue_path`` on every candidate and use
+  cluster-specific queue and leader paths if clusters share a ZooKeeper
+  namespace. Use this option for canaries and rollouts so persistence, locking,
+  and manual enqueue are exercised from the start.
+* **In memory:** ``deployd_use_zk_queue: false``. Entries are lost on restart or
+  leader failover, and the new leader starts empty. This option avoids durable
+  queue state for lightweight tests.
 
 Delivery is at least once. A crash can cause duplicate work, so SKJ
 reconciliation must remain idempotent. ZooKeeper provides durability and entry
@@ -91,7 +93,7 @@ These keys live in system PaaSTA config, such as a JSON file in ``/etc/paasta``:
      - ``2``
      - Local worker threads on the leader
    * - ``deployd_use_zk_queue``
-     - ``false``
+     - ``true``
      - Persist entries in ZooKeeper
    * - ``deployd_zk_queue_path``
      - ``/paasta-deployd-kubernetes-queue``

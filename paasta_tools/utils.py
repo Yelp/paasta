@@ -2458,7 +2458,7 @@ class SystemPaastaConfig:
 
     def get_deployd_use_zk_queue(self) -> bool:
         """Whether queue entries survive leader/process restarts in ZooKeeper."""
-        return bool(self.config_dict.get("deployd_use_zk_queue", False))
+        return bool(self.config_dict.get("deployd_use_zk_queue", True))
 
     def get_deployd_zk_queue_path(self) -> str:
         return self.config_dict.get(

@@ -32,7 +32,14 @@ def deployd() -> Iterator[DeployDaemon]:
         yield DeployDaemon(config=make_config(), soa_dir="/soa")
 
 
-def test_selects_in_memory_queue_by_default(deployd: DeployDaemon) -> None:
+def test_zk_queue_is_default_for_canary_and_rollout() -> None:
+    config = SystemPaastaConfig({}, "/etc/paasta")
+    assert config.get_deployd_use_zk_queue() is True
+
+
+def test_selects_in_memory_queue_when_explicitly_disabled(
+    deployd: DeployDaemon,
+) -> None:
     deployd.setup_instances_to_bounce()
     assert isinstance(deployd.instances_to_bounce, DelayDeadlineQueue)
 
