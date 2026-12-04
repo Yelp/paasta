@@ -1779,9 +1779,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             f"Rolling back to `{self.old_deployment_version.short_sha_repr()}` from "
             f"`{self.deployment_version.short_sha_repr()}`.",
         ]
-        lines.append(
-            "You are listed as an author of this deploy."
-        )
+        lines.append("You are listed as an author of this deploy.")
         link = self.get_thread_link()
         if link:
             lines.append(f"For more information, see the deploy thread: {link}")
