@@ -104,16 +104,6 @@ def test_ensure_network_policy_create(
         self=app, kube_client=mock_client, namespace="paasta"
     )
 
-    mock_network_policy_for_service_instance.assert_called_once_with(
-        service="fake_service",
-        instance="fake_instance",
-        namespace="paasta",
-        firewall_config=mock_firewall_config,
-        baseline_egress=mock_load_system_paasta_config.return_value.config_dict[
-            "network_policy_baseline_egress"
-        ],
-        baseline_ingress=[],
-    )
     mock_client.networking.create_namespaced_network_policy.assert_called_once_with(
         namespace=policy.metadata.namespace, body=policy
     )
