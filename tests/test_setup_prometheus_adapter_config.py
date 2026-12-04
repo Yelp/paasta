@@ -333,7 +333,7 @@ def test_create_shared_temporal_scaling_rule() -> None:
     assert "task_queue" in query
     # guard against 0/0 when a pool has no slots
     assert "clamp_min(" in query
-    assert "namespace" not in query.replace("namespace=~'(paasta|paastasvc-.*)'", "")
+    assert "namespace" not in query.replace("namespace=~'paastasvc-.*'", "")
 
 
 def _make_instance_config(

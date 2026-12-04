@@ -767,9 +767,9 @@ def create_shared_temporal_scaling_rule(
         )
     """
     replicas_filter_terms = (
-        f"paasta_cluster='{paasta_cluster}',namespace=~'(paasta|paastasvc-.*)'"
+        f"paasta_cluster='{paasta_cluster}',namespace=~'paastasvc-.*'"
     )
-    deployment_labels_filter_terms = f"paasta_cluster='{paasta_cluster}',namespace=~'(paasta|paastasvc-.*)',label_paasta_yelp_com_service='<<index .LabelValuesByName \"paasta_service\">>',label_paasta_yelp_com_instance='<<index .LabelValuesByName \"paasta_instance\">>'"
+    deployment_labels_filter_terms = f"paasta_cluster='{paasta_cluster}',namespace=~'paastasvc-.*',label_paasta_yelp_com_service='<<index .LabelValuesByName \"paasta_service\">>',label_paasta_yelp_com_instance='<<index .LabelValuesByName \"paasta_instance\">>'"
     missing_instances = f"""
         (clamp_min(
             label_replace(
