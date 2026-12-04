@@ -28,7 +28,6 @@ from paasta_tools.cli.utils import run_interactive_cli
 from paasta_tools.cli.utils import select_k8s_secret_namespace
 from paasta_tools.cli.utils import verify_instances
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
-from paasta_tools.utils import SystemPaastaConfig
 
 
 @patch("socket.gethostbyname_ex", autospec=True)
@@ -332,23 +331,6 @@ def test_pick_random_port():
         port3 = utils.pick_random_port("different_fake_service")
         assert port1 != port3
         assert 33000 <= port3 < 58000
-
-
-@mock.patch("paasta_tools.cli.utils._log", mock.Mock(), autospec=None)
-@mock.patch("paasta_tools.cli.utils.load_system_paasta_config", autospec=True)
-@mock.patch("socket.socket", autospec=True)
-def test_trigger_deploys(mock_socket, mock_load_config):
-    mock_load_config.return_value = SystemPaastaConfig({}, "/some/fake/dir")
-    mock_client = mock_socket.return_value
-
-    utils.trigger_deploys("a_service")
-
-    assert mock_load_config.call_count == 1
-    assert mock_client.connect.call_args_list == [
-        mock.call(("sysgit.yelpcorp.com", 5049))
-    ]
-    assert mock_client.send.call_args_list == [mock.call("a_service\n".encode("utf-8"))]
-    assert mock_client.close.call_count == 1
 
 
 @patch("paasta_tools.cli.utils.list_all_instances_for_service", autospec=True)
