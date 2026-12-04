@@ -528,6 +528,41 @@ main:
         assert SCHEMA_INVALID in output
 
 
+@pytest.mark.parametrize(
+    "vertical_autoscaling,expected_valid",
+    [
+        ("{type: autotuner}", True),
+        ("{type: vpa-default}", True),
+        (
+            "{type: vpa-default, update_mode: 'Off', controlled_resources: [memory]}",
+            True,
+        ),
+        ("{type: vpa-default, controlled_resources: [cpu, memory]}", True),
+        ("{update_mode: 'Off'}", False),
+        ("{type: vpa-conservative}", False),
+        ("{type: autotuner, update_mode: 'Off'}", False),
+        ("{type: autotuner, controlled_resources: [cpu]}", False),
+        ("{type: vpa-default, controlled_resources: []}", False),
+        ("{type: vpa-default, controlled_resources: [disk]}", False),
+        ("{type: vpa-default, controlled_resources: [cpu, cpu]}", False),
+    ],
+)
+def test_eks_validate_schema_vertical_autoscaling(
+    vertical_autoscaling, expected_valid, capsys
+):
+    with patch(
+        "paasta_tools.cli.cmds.validate.get_file_contents", autospec=True
+    ) as mock_get_file_contents:
+        mock_get_file_contents.return_value = f"""
+main:
+    vertical_autoscaling: {vertical_autoscaling}
+"""
+        assert validate_schema("unused_service_path.yaml", "eks") is expected_valid
+
+    output, _ = capsys.readouterr()
+    assert (SCHEMA_VALID if expected_valid else SCHEMA_INVALID) in output
+
+
 @patch("paasta_tools.cli.cmds.validate.get_file_contents", autospec=True)
 def test_kubernetes_validate_schema_list_hashes_good(mock_get_file_contents, capsys):
     kubernetes_content = """
@@ -2225,105 +2260,141 @@ def test_check_monitoring_file_exists_non_service(tmp_path):
     assert check_monitoring_file_exists(str(tmp_path)) is True
 
 
-@patch("paasta_tools.cli.cmds.validate.load_system_paasta_config", autospec=True)
-@patch(
-    "paasta_tools.cli.cmds.validate.load_all_instance_configs_for_service",
-    autospec=True,
+@pytest.mark.parametrize(
+    "cpus, comment, expected",
+    [
+        (20, "", False),
+        (20, "# override-need-large-pod", True),
+        (20, "# override-approved-by-compute-infra", True),
+        (20, "# not a valid override comment", False),
+        (8, "", True),
+    ],
 )
-@patch("paasta_tools.cli.cmds.validate.list_clusters", autospec=True)
+@patch("paasta_tools.cli.cmds.validate.PaastaServiceConfigLoader", autospec=True)
+@patch("paasta_tools.cli.cmds.validate.load_system_paasta_config", autospec=True)
 @patch("paasta_tools.cli.cmds.validate.path_to_soa_dir_service", autospec=True)
-def test_validate_pool_limits_fails_for_giant_pod(
+@patch("paasta_tools.cli.cmds.validate.os.path.exists", autospec=True)
+def test_validate_pool_limits(
+    mock_os_path_exists,
     mock_path_to_soa_dir_service,
-    mock_list_clusters,
-    mock_load_all_instance_configs_for_service,
     mock_load_system_paasta_config,
-    capsys,
+    mock_config_loader_class,
+    cpus,
+    comment,
+    expected,
 ):
+    instance_config = f"""
+---
+fake_instance:
+  cpus: {cpus} {comment}
+  pool: stable
+"""
     mock_path_to_soa_dir_service.return_value = ("fake_soa_dir", "fake_service")
-    mock_list_clusters.return_value = ["fake_cluster"]
-    mock_load_system_paasta_config.return_value.get_pool_limits.return_value = {
-        "fake_cluster": {
-            "stable": {"max_cpus": 16, "recommended_pool": "stable-giant"},
-        }
-    }
-    mock_load_all_instance_configs_for_service.return_value = [
-        (
-            "fake_instance",
-            mock.Mock(
-                get_cpus=mock.Mock(return_value=20),
-                get_pool=mock.Mock(return_value="stable"),
+    mock_os_path_exists.return_value = False
+    mock_load_system_paasta_config.return_value = SystemPaastaConfig(
+        config={
+            "pool_limits": {
+                "fake_cluster": {
+                    "stable": {"max_cpus": 16},
+                }
+            }
+        },
+        directory="/some/test/dir",
+    )
+    mock_config_loader = mock_config_loader_class.return_value
+    mock_config_loader.clusters = ["fake_cluster"]
+    mock_config_loader.instance_configs.return_value = [
+        mock.Mock(
+            get_cpus=mock.Mock(return_value=cpus),
+            get_pool=mock.Mock(return_value="stable"),
+            get_instance=mock.Mock(return_value="fake_instance"),
+            get_config_path=mock.Mock(
+                return_value="fake_soa_dir/fake_service/eks-fake_cluster.yaml"
             ),
         )
     ]
 
-    assert validate_pool_limits("fake-service-path") is False
-    output, _ = capsys.readouterr()
-    assert "fake_instance" in output
-    assert "20" in output
-    assert "stable" in output
-    assert "stable-giant" in output
+    with mock.patch(
+        "paasta_tools.cli.cmds.validate.get_file_contents",
+        autospec=True,
+        return_value=instance_config,
+    ):
+        assert validate_pool_limits("fake-service-path") is expected
 
 
-@patch("paasta_tools.cli.cmds.validate.load_system_paasta_config", autospec=True)
-@patch(
-    "paasta_tools.cli.cmds.validate.load_all_instance_configs_for_service",
-    autospec=True,
+@pytest.mark.parametrize(
+    "mem, comment, expected",
+    [
+        (8192, "", False),
+        (4096, "", False),
+        (8192, "# override-need-large-pod", True),
+        (1024, "", True),
+    ],
 )
-@patch("paasta_tools.cli.cmds.validate.list_clusters", autospec=True)
-@patch("paasta_tools.cli.cmds.validate.path_to_soa_dir_service", autospec=True)
-def test_validate_pool_limits_passes_for_small_pod(
-    mock_path_to_soa_dir_service,
-    mock_list_clusters,
-    mock_load_all_instance_configs_for_service,
-    mock_load_system_paasta_config,
-):
-    mock_path_to_soa_dir_service.return_value = ("fake_soa_dir", "fake_service")
-    mock_list_clusters.return_value = ["fake_cluster"]
-    mock_load_system_paasta_config.return_value.get_pool_limits.return_value = {
-        "fake_cluster": {
-            "stable": {"max_cpus": 16, "recommended_pool": "stable-giant"},
-        }
-    }
-    mock_load_all_instance_configs_for_service.return_value = [
-        (
-            "fake_instance",
+def test_validate_pool_limits_mem(mem, comment, expected):
+    instance_config = f"""
+---
+fake_instance:
+  mem: {mem} {comment}
+  pool: stable
+"""
+    with mock.patch(
+        "paasta_tools.cli.cmds.validate.PaastaServiceConfigLoader", autospec=True
+    ) as mock_config_loader_class, mock.patch(
+        "paasta_tools.cli.cmds.validate.load_system_paasta_config",
+        autospec=True,
+        return_value=SystemPaastaConfig(
+            config={"pool_limits": {"fake_cluster": {"stable": {"max_mem": 4096}}}},
+            directory="/some/test/dir",
+        ),
+    ), mock.patch(
+        "paasta_tools.cli.cmds.validate.path_to_soa_dir_service",
+        autospec=True,
+        return_value=("fake_soa_dir", "fake_service"),
+    ), mock.patch(
+        "paasta_tools.cli.cmds.validate.os.path.exists",
+        autospec=True,
+        return_value=False,
+    ), mock.patch(
+        "paasta_tools.cli.cmds.validate.get_file_contents",
+        autospec=True,
+        return_value=instance_config,
+    ):
+        mock_config_loader = mock_config_loader_class.return_value
+        mock_config_loader.clusters = ["fake_cluster"]
+        mock_config_loader.instance_configs.return_value = [
             mock.Mock(
-                get_cpus=mock.Mock(return_value=8),
+                get_mem=mock.Mock(return_value=mem),
                 get_pool=mock.Mock(return_value="stable"),
-            ),
-        )
-    ]
+                get_instance=mock.Mock(return_value="fake_instance"),
+                get_config_path=mock.Mock(
+                    return_value="fake_soa_dir/fake_service/eks-fake_cluster.yaml"
+                ),
+            )
+        ]
+        assert validate_pool_limits("fake-service-path") is expected
 
-    assert validate_pool_limits("fake-service-path") is True
 
-
+@patch("paasta_tools.cli.cmds.validate.PaastaServiceConfigLoader", autospec=True)
 @patch("paasta_tools.cli.cmds.validate.load_system_paasta_config", autospec=True)
-@patch(
-    "paasta_tools.cli.cmds.validate.load_all_instance_configs_for_service",
-    autospec=True,
-)
-@patch("paasta_tools.cli.cmds.validate.list_clusters", autospec=True)
 @patch("paasta_tools.cli.cmds.validate.path_to_soa_dir_service", autospec=True)
 def test_validate_pool_limits_passes_for_unconfigured_pool(
     mock_path_to_soa_dir_service,
-    mock_list_clusters,
-    mock_load_all_instance_configs_for_service,
     mock_load_system_paasta_config,
+    mock_config_loader_class,
 ):
     mock_path_to_soa_dir_service.return_value = ("fake_soa_dir", "fake_service")
-    mock_list_clusters.return_value = ["fake_cluster"]
     mock_load_system_paasta_config.return_value.get_pool_limits.return_value = {
         "fake_cluster": {
-            "stable": {"max_cpus": 16, "recommended_pool": "stable-giant"},
+            "stable": {"max_cpus": 16},
         }
     }
-    mock_load_all_instance_configs_for_service.return_value = [
-        (
-            "fake_instance",
-            mock.Mock(
-                get_cpus=mock.Mock(return_value=32),
-                get_pool=mock.Mock(return_value="default"),
-            ),
+    mock_config_loader = mock_config_loader_class.return_value
+    mock_config_loader.clusters = ["fake_cluster"]
+    mock_config_loader.instance_configs.return_value = [
+        mock.Mock(
+            get_cpus=mock.Mock(return_value=32),
+            get_pool=mock.Mock(return_value="default"),
         )
     ]
 

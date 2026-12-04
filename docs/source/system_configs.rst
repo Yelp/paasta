@@ -126,3 +126,26 @@ These are the keys that may exist in system configs:
     ``table_name``.
 
     Example: ``"slack_thread_writer_config": {"table_name": "deploy-slack-threads", "region": "us-west-2"}``
+
+  * ``pool_limits``: Per-node limits for pools, as a dictionary of cluster to pool to limits.
+    ``paasta validate`` fails an EKS instance whose ``cpus`` or ``mem`` is at or above its pool's limit,
+    unless the instance's yelpsoa config has an ``# override-`` comment next to that key. Each pool's limits can have:
+
+    * ``max_cpus``: The CPU limit, in cores.
+    * ``max_mem``: The memory limit, in MiB.
+
+    Example: ``"pool_limits": {"uswest1-prod": {"default": {"max_cpus": 29.5, "max_mem": 240000}}}``
+
+  * ``vertical_autoscaling``: Cluster-wide settings for instances whose ``vertical_autoscaling`` type is a ``vpa-*`` type.
+    A dictionary with the following keys:
+
+    * ``enabled``: Whether PaaSTA creates VerticalPodAutoscalers (VPAs) on this cluster. Defaults to ``false``.
+      Setting it back to ``false`` deletes the VPAs PaaSTA created, and every instance falls back to the autotuner.
+    * ``update_mode``: The VPA ``update_mode`` for instances that don't set one. The only value for now is ``"Off"``, which is also the default.
+    * ``min_cpus`` and ``min_memory``: Default lower bounds on the VPA's CPU (in cores) and memory (in MiB) recommendations for an instance's main container.
+      A ``min`` in the instance's ``autotune_limits`` replaces them.
+
+    The VPA's CPU and memory recommendations are also capped at the instance's pool's ``max_cpus`` and ``max_mem`` in ``pool_limits``.
+    If a lower bound ends up above the upper bound, PaaSTA lowers it to the upper bound.
+
+    Example: ``"vertical_autoscaling": {"enabled": true, "update_mode": "Off", "min_cpus": 0.25, "min_memory": 512}``
