@@ -25,13 +25,13 @@ from paasta_tools import remote_git
 from paasta_tools import utils
 from paasta_tools.api.client import get_paasta_oapi_client
 from paasta_tools.cli.cmds.mark_for_deployment import can_user_deploy_service
-from paasta_tools.cli.cmds.mark_for_deployment import get_deploy_info
 from paasta_tools.cli.cmds.status import add_instance_filter_arguments
 from paasta_tools.cli.cmds.status import apply_args_filters
 from paasta_tools.cli.utils import get_instance_config
 from paasta_tools.cli.utils import get_paasta_oapi_client_with_auth
 from paasta_tools.cli.utils import parse_error
-from paasta_tools.cli.utils import trigger_deploys
+from paasta_tools.deployment_utils import get_deploy_info
+from paasta_tools.deployment_utils import issue_state_change_for_service
 from paasta_tools.flink_tools import FlinkDeploymentConfig
 from paasta_tools.generate_deployments_for_service import get_latest_deployment_tag
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
@@ -87,72 +87,6 @@ def add_subparser(subparsers):
             )
 
         status_parser.set_defaults(command=cmd_func)
-
-
-def format_tag(branch, force_bounce, desired_state):
-    return f"refs/tags/paasta-{branch}-{force_bounce}-{desired_state}"
-
-
-def make_mutate_refs_func(service_config, force_bounce, desired_state):
-    """Create a function that will inform send_pack that we want to create tags
-    corresponding to the set of branches passed, with the given force_bounce
-    and desired_state parameters. These tags will point at the current tip of
-    the branch they associate with.
-
-    dulwich's send_pack wants a function that takes a dictionary of ref name
-    to sha and returns a modified version of that dictionary. send_pack will
-    then diff what is returned versus what was passed in, and inform the remote
-    git repo of our desires."""
-
-    def mutate_refs(refs):
-        deploy_group = service_config.get_deploy_group()
-        (_, head_sha, _) = get_latest_deployment_tag(refs, deploy_group)
-        refs[
-            format_tag(service_config.get_branch(), force_bounce, desired_state)
-        ] = head_sha
-        return refs
-
-    return mutate_refs
-
-
-def log_event(service_config, desired_state):
-    user = utils.get_username()
-    host = socket.getfqdn()
-    line = "Issued request to change state of {} (an instance of {}) to '{}' by {}@{}".format(
-        service_config.get_instance(),
-        service_config.get_service(),
-        desired_state,
-        user,
-        host,
-    )
-    utils._log(
-        service=service_config.get_service(),
-        level="event",
-        cluster=service_config.get_cluster(),
-        instance=service_config.get_instance(),
-        component="deploy",
-        line=line,
-    )
-
-    utils._log_audit(
-        action=desired_state,
-        service=service_config.get_service(),
-        cluster=service_config.get_cluster(),
-        instance=service_config.get_instance(),
-    )
-
-
-def issue_state_change_for_service(service_config, force_bounce, desired_state):
-    ref_mutator = make_mutate_refs_func(
-        service_config=service_config,
-        force_bounce=force_bounce,
-        desired_state=desired_state,
-    )
-    git_url = utils.get_git_url(service_config.get_service())
-    remote_git.create_remote_refs(git_url, ref_mutator)
-    if "yelpcorp.com" in git_url:
-        trigger_deploys(service_config.get_service())
-    log_event(service_config=service_config, desired_state=desired_state)
 
 
 def print_kubernetes_message(desired_state):
