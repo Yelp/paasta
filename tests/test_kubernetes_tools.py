@@ -157,6 +157,7 @@ from paasta_tools.long_running_service_tools import METRICS_PROVIDER_CPU
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_MEMORY
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_PISCINA
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_PROMQL
+from paasta_tools.long_running_service_tools import METRICS_PROVIDER_TEMPORAL
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_WORKER_LOAD
 from paasta_tools.long_running_service_tools import ServiceNamespaceConfig
 from paasta_tools.secret_tools import SHARED_SECRET_SERVICE
@@ -1844,6 +1845,7 @@ class TestKubernetesDeploymentConfig:
             None,
             METRICS_PROVIDER_PISCINA,
             METRICS_PROVIDER_WORKER_LOAD,
+            METRICS_PROVIDER_TEMPORAL,
         ],
     )
     @pytest.mark.parametrize(
@@ -1977,6 +1979,8 @@ class TestKubernetesDeploymentConfig:
             expected_labels["paasta.yelp.com/scrape_piscina_prometheus"] = "true"
         elif autoscaling_metric_provider == METRICS_PROVIDER_WORKER_LOAD:
             expected_labels["paasta.yelp.com/scrape_gunicorn_prometheus"] = "true"
+            routable_ip = "true"
+        elif autoscaling_metric_provider == METRICS_PROVIDER_TEMPORAL:
             routable_ip = "true"
 
         if in_smtstk:
@@ -2164,14 +2168,16 @@ class TestKubernetesDeploymentConfig:
         autospec=True,
     )
     @pytest.mark.parametrize(
-        "ip_configured,in_smtstk,prometheus_port,should_use_worker_load_provider,expected",
+        "ip_configured,in_smtstk,prometheus_port,enabled_provider,expected",
         [
-            (False, True, 8888, False, "true"),
-            (False, False, 8888, False, "true"),
-            (False, True, None, False, "true"),
-            (True, False, None, False, "true"),
-            (False, False, None, True, "true"),
-            (False, False, None, False, "false"),
+            (False, True, 8888, None, "true"),
+            (False, False, 8888, None, "true"),
+            (False, True, None, None, "true"),
+            (True, False, None, None, "true"),
+            (False, False, None, METRICS_PROVIDER_WORKER_LOAD, "true"),
+            (False, False, None, METRICS_PROVIDER_TEMPORAL, "true"),
+            (False, False, None, METRICS_PROVIDER_PISCINA, "false"),
+            (False, False, None, None, "false"),
         ],
     )
     def test_routable_ip(
@@ -2181,13 +2187,11 @@ class TestKubernetesDeploymentConfig:
         ip_configured,
         in_smtstk,
         prometheus_port,
-        should_use_worker_load_provider,
+        enabled_provider,
         expected,
     ):
         def mock_should_use_metrics_provider_fn(p: str) -> bool:
-            if p == METRICS_PROVIDER_WORKER_LOAD:
-                return should_use_worker_load_provider
-            return False
+            return p == enabled_provider
 
         mock_get_prometheus_port.return_value = prometheus_port
         self.deployment.should_use_metrics_provider = mock_should_use_metrics_provider_fn  # type: ignore
@@ -3088,6 +3092,67 @@ class TestKubernetesDeploymentConfig:
         )
 
         assert expected_res == return_value
+
+    @pytest.mark.parametrize(
+        "provider_config,expected_name,expected_setpoint",
+        [
+            ({"type": METRICS_PROVIDER_TEMPORAL}, "temporal-prom-1800", 0.8),
+            (
+                {
+                    "type": METRICS_PROVIDER_TEMPORAL,
+                    "setpoint": 0.6,
+                    "moving_average_window_seconds": 300,
+                },
+                "temporal-prom-300",
+                0.6,
+            ),
+        ],
+    )
+    def test_get_autoscaling_provider_spec_temporal(
+        self, provider_config, expected_name, expected_setpoint
+    ):
+        config_dict = KubernetesDeploymentConfigDict(
+            {
+                "min_instances": 1,
+                "max_instances": 3,
+                "autoscaling": {"metrics_providers": [provider_config]},
+            }
+        )
+        config = KubernetesDeploymentConfig(  # type: ignore
+            service="service",
+            cluster="cluster",
+            instance="instance",
+            config_dict=config_dict,
+            branch_dict=None,
+        )
+        provider = config.get_autoscaling_params()["metrics_providers"][0]
+        assert provider["setpoint"] == expected_setpoint
+
+        spec = config.get_autoscaling_provider_spec(
+            name="fake_name", namespace="paasta", provider=provider
+        )
+        assert spec == V2MetricSpec(
+            type="Object",
+            object=V2ObjectMetricSource(
+                metric=V2MetricIdentifier(
+                    name=expected_name,
+                    selector=V1LabelSelector(
+                        match_labels={
+                            "paasta_cluster": "cluster",
+                            "paasta_service": "service",
+                            "paasta_instance": "instance",
+                        }
+                    ),
+                ),
+                described_object=V2CrossVersionObjectReference(
+                    api_version="apps/v1", kind="Deployment", name="fake_name"
+                ),
+                target=V2MetricTarget(
+                    type="AverageValue",
+                    average_value=expected_setpoint,
+                ),
+            ),
+        )
 
     def test_override_scaledown_policies(self):
         config_dict = KubernetesDeploymentConfigDict(
