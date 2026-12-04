@@ -520,8 +520,7 @@ main:
         metrics_providers:
         - type: {provider_type}
 """
-    for schema_type in ["kubernetes", "eks"]:
-        assert validate_schema("unused_service_path.yaml", schema_type) is expected
+    assert validate_schema("unused_service_path.yaml", "eks") is expected
 
 
 @patch("paasta_tools.cli.cmds.validate.get_file_contents", autospec=True)

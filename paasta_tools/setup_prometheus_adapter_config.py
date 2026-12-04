@@ -800,11 +800,12 @@ def create_shared_temporal_scaling_rule(
             )[{moving_average_window}s:]
         )
     """
-    # the Kubernetes namespace is always `kube_namespace`.
     return {
         "name": {"as": metric_name},
         "seriesQuery": f"temporal_worker_task_slots_used{{paasta_cluster='{paasta_cluster}'}}",
-        "resources": {"template": "kube_<<.Resource>>"},
+        "resources": {
+            "template": "kube_<<.Resource>>"
+        },  # K8s namespace is always `kube_namespace`
         "metricsQuery": _minify_promql(total_load_smoothed),
     }
 
