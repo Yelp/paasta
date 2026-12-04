@@ -1,72 +1,63 @@
 On-demand Kubernetes reconciliation (deployd)
 =============================================
 
-``paasta-deployd`` watches the local SOA configuration tree and reconciles only
-instances affected by a change. It is an event-driven supplement to, not a
-replacement for, the periodic ``setup_kubernetes_job`` cron. The cron remains
-the correctness fallback and still performs full reconciliation and cleanup.
-Deployd does not run a startup/full-cluster bounce and has no autoscaler
-watcher; Kubernetes HPA owns autoscaling.
+``paasta-deployd`` reconciles Kubernetes instances when their SOA configuration
+changes. It supplements the periodic ``setup_kubernetes_job`` cron, which still
+performs full reconciliation and cleanup. Deployd does not run a full-cluster
+reconciliation on startup and has no autoscaler watcher; Kubernetes HPA handles
+autoscaling.
 
 Watching and reconciliation
 ---------------------------
 
-The default watcher handles ``eks-<cluster>.yaml``. It also reacts to that file
-under ``autotuned_defaults/``, to ``deployments.json``, and to JSON files under
-a service's ``secrets/`` directory. New and moved-in directories are watched
-recursively. A relevant event enumerates only that service's instances in the
-current cluster and instance type and enqueues them. Events for one service
-are coalesced into a fixed 0.2-second window, with independent windows for
-different services. The window is not extended by repeated events; a change
-arriving during its flush schedules another pass. This bounds duplicate SKJ
-work without indefinitely postponing reconciliation or changing queue retry
-and at-least-once delivery semantics. Workers call the same configuration
-loading, namespace, HPA-override, and deployment reconciliation functions as
-``setup_kubernetes_job``. Reconciliation is therefore idempotent; an unchanged
-instance is simply found up to date.
+The watcher handles ``eks-<cluster>.yaml`` by default. It also watches that file
+under ``autotuned_defaults/``, ``deployments.json``, and JSON files under a
+service's ``secrets/`` directory. New and moved-in directories are watched
+recursively. ``--cluster`` and ``--soa-dir`` override the defaults from system
+config.
 
-EKS is the default. Use ``paasta-deployd --instance-type=kubernetes`` to watch
-legacy ``kubernetes-<cluster>.yaml`` instead, or set ``deployd_instance_type``.
-``--eks`` is an explicit alias for ``--instance-type=eks``. ``--cluster`` and
-``--soa-dir`` override system config discovery.
+The SOA tree is synchronized with ``rsync --delay-updates``, so one logical
+update can produce several file events. Deployd coalesces events for each
+service into a fixed 0.2-second window. Services have independent windows, and
+an event arriving while a service is being processed schedules another pass.
+This limits duplicate work without indefinitely delaying reconciliation.
 
-Only currently configured instances can be enumerated. Removing an instance or
-a whole service does not synthesize a deletion request; the existing cleanup
-and SKJ crons handle that case. Changes made while no eligible watcher is
-running likewise wait for the cron unless they are manually enqueued.
+An event enumerates only the affected service's instances in the selected
+cluster and instance type. Workers use the same configuration loading,
+namespace, HPA-override, and deployment reconciliation functions as
+``setup_kubernetes_job``. Reconciliation is idempotent; an unchanged instance is
+left alone.
+
+Only currently configured instances can be enumerated. Instance and service
+removals, as well as changes missed while deployd is stopped, are left for the
+periodic SKJ and cleanup crons.
 
 Leadership, queues, and retries
 -------------------------------
 
-ZooKeeper leader election ensures that one daemon runs the watcher and local
-worker pool. Multiple candidate hosts are supported, but workers are local to
-the elected leader; this is not a distributed worker system. Leader election
-requires ZooKeeper even when the queue is in memory.
+ZooKeeper leader election selects one daemon to run the watcher and its local
+worker pool. Workers are not distributed across candidate hosts. Leader
+election uses ZooKeeper even when the queue is in memory.
 
-Two queue implementations are available:
+Two queue options are available:
 
 * **In memory (default):** ``deployd_use_zk_queue: false``. Entries are lost on
-  a process restart or leader failover, and a new leader starts with an empty
-  queue. This is the conservative initial rollout mode. Keep the periodic cron
-  enabled.
-* **ZooKeeper:** ``deployd_use_zk_queue: true``. Persistent entry znodes survive
-  leader/process restarts. A worker takes an ephemeral per-entry lock while it
-  reconciles. Successful completion atomically removes the entry and lock; an
-  exception releases the lock and leaves the entry. Losing the ZooKeeper
-  session releases the lock without deleting the entry, so another leader can
-  retry it. Set the same ``deployd_zk_queue_path`` on every candidate. The
-  default ``/paasta-deployd-kubernetes-queue`` deliberately avoids consuming
-  persistent entries left by the deleted Marathon deployd. Use cluster-specific
+  restart or leader failover, and the new leader starts empty. This is the
+  simplest option for an initial rollout.
+* **ZooKeeper:** ``deployd_use_zk_queue: true``. Persistent entries survive
+  restart or failover. Ephemeral per-entry locks prevent concurrent consumers
+  from taking the same entry. Success removes the entry and its lock; an
+  exception or lost session leaves the entry available for another worker. Set
+  the same ``deployd_zk_queue_path`` on every candidate and use cluster-specific
   queue and leader paths if clusters share a ZooKeeper namespace.
 
-Delivery is at least once. A crash between reconciliation and consumption, or
-between writing a retry and consuming its original entry, can produce duplicate
-work. SKJ reconciliation is safe to repeat. ZooKeeper provides durability and
-entry locking only; it does not distribute workers.
+Delivery is at least once. A crash can cause duplicate work, so SKJ
+reconciliation must remain idempotent. ZooKeeper provides durability and entry
+locking, not distributed workers.
 
-A failed reconciliation is retried with exponential backoff. After the
-configured failure limit the entry is dropped and left for the periodic cron.
-A successful entry is not periodically requeued by deployd.
+Failed reconciliations use exponential backoff. After the configured failure
+limit, deployd drops the entry and leaves it for the periodic cron. Successful
+entries are not periodically requeued.
 
 Manual enqueue
 --------------
@@ -75,16 +66,14 @@ With the ZooKeeper queue enabled, use::
 
   add_to_deploy_queue.py SERVICE.INSTANCE --eks
 
-or select ``--instance-type=kubernetes``. The command validates the instance
-against the selected cluster/type and writes directly to the configured ZK
-queue. It intentionally refuses to run with the in-memory queue because a
-separate process cannot access that queue.
+The command validates the instance against the selected cluster and writes to
+the configured ZK queue. It refuses to run with an in-memory queue because a
+separate process cannot access it.
 
 Configuration
 -------------
 
-These keys live in the normal system PaaSTA config (for example, a JSON file in
-``/etc/paasta``):
+These keys live in system PaaSTA config, such as a JSON file in ``/etc/paasta``:
 
 .. list-table::
    :header-rows: 1
@@ -127,15 +116,5 @@ These keys live in the normal system PaaSTA config (for example, a JSON file in
      - Daemon log level
 
 ``disabled_watchers: ["SoaFileWatcher"]`` disables file watching (useful only
-for a manually fed ZK queue). ``deployd_metrics_provider`` continues to override
-the global metrics provider for deployd.
-
-Rollout and operations
-----------------------
-
-Keep the existing cron at its normal frequency. Start with the in-memory queue
-and two workers, verify targeted updates, then enable the ZK queue if durability
-across leader restarts is required. Monitor queue depth/deadline gauges, busy
-and dead workers, ``reconcile_success``, ``reconcile_failure``, and
-``reconcile_dropped``. Increasing workers increases concurrent Kubernetes API
-and SOA config work, so scale cautiously after observing a real backlog.
+for a manually fed ZK queue). ``deployd_metrics_provider`` overrides the global
+metrics provider for deployd.
