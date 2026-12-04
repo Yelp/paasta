@@ -60,6 +60,8 @@ def mock_firewall_config():
 
 
 def _make_app(firewall_config):
+    # No spec: Application's soa_config/kube_deployment/item are instance
+    # attributes assigned in __init__, invisible to class-based specs
     app = mock.MagicMock()
     app.soa_config.get_firewall_config.return_value = firewall_config
     app.soa_config.get_namespace.return_value = "paasta"
@@ -69,6 +71,8 @@ def _make_app(firewall_config):
 
 
 def _make_policy():
+    # Bare metadata mock: only name/namespace are read, and a spec=V1ObjectMeta
+    # would reject the attribute writes the other tests configure on it
     return V1NetworkPolicy(
         metadata=mock.Mock(name="paasta"),
         spec=V1NetworkPolicySpec(
@@ -88,6 +92,8 @@ def test_ensure_network_policy_create(
     policy = _make_policy()
     mock_network_policy_for_service_instance.return_value = policy
 
+    # No spec: KubeClient's api groups (networking, ...) are __init__ instance
+    # attributes, invisible to class-based specs -- same as test_firewall_tools
     mock_client = mock.MagicMock()
     mock_client.networking.read_namespaced_network_policy.side_effect = ApiException(
         status=404
