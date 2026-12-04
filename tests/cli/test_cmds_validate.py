@@ -55,6 +55,7 @@ from paasta_tools.cli.cmds.validate import validate_smartstack
 from paasta_tools.cli.cmds.validate import validate_tron
 from paasta_tools.cli.cmds.validate import validate_unique_instance_names
 from paasta_tools.eks_tools import EksDeploymentConfig
+from paasta_tools.long_running_service_tools import ALL_METRICS_PROVIDERS
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_ACTIVE_REQUESTS
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_CPU
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_MEMORY
@@ -505,10 +506,8 @@ def test_get_schema_missing():
 
 @pytest.mark.parametrize(
     "provider_type,expected",
-    [
-        ("temporal", True),
-        ("not-a-real-provider", False),
-    ],
+    [(provider, True) for provider in ALL_METRICS_PROVIDERS]
+    + [("not-a-real-provider", False)],
 )
 @patch("paasta_tools.cli.cmds.validate.get_file_contents", autospec=True)
 def test_autoscaling_metrics_provider_type_schema(
