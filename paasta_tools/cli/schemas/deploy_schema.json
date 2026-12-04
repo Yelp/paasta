@@ -179,6 +179,9 @@
         "slack_notify": {
             "type": "boolean"
         },
+        "enable_additional_rollback_groups": {
+            "type": "boolean"
+        },
         "allow_no_verify_deploy": {
             "type": "boolean"
         },
