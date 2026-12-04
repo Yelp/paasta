@@ -107,9 +107,6 @@
                 "enable_automated_redeploys": {
                     "type": "boolean"
                 },
-                "enable_additional_rollback_groups": {
-                    "type": "boolean"
-                },
                 "alertmanager_rollback": {
                     "type": "boolean",
                     "description": "Enable AlertManager-based auto-rollbacks for this step. Independent of auto_rollback."
@@ -180,6 +177,9 @@
             }
         },
         "slack_notify": {
+            "type": "boolean"
+        },
+        "enable_additional_rollback_groups": {
             "type": "boolean"
         },
         "allow_no_verify_deploy": {

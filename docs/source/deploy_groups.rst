@@ -172,27 +172,27 @@ Rolling back earlier deploy groups
 
 When a step is rolled back (automatically, or from Slack), PaaSTA also rolls back the deploy groups that ran
 earlier in the pipeline, and any parallel siblings of the step, to the same version.
-This is configured per deploy_group in deploy.yaml:
+This is configured for the whole service with a top-level key in deploy.yaml:
 
-* ``enable_additional_rollback_groups`` (boolean, optional): Set to ``false`` to roll back only this step's deploy
-  group. This can be useful for services that often deploy more than one change at a time, since each deploy
+* ``enable_additional_rollback_groups`` (boolean, optional): Set to ``false`` to roll back only the deploy group
+  of the step that is rolled back. This can be useful for services that often deploy more than one change at a time, since each deploy
   rolls back independently. (default: true).
 
 .. sourcecode:: yaml
 
    # deploy.yaml
    ---
+   enable_additional_rollback_groups: false
    pipeline:
    - step: prod.canary
    - step: prod.non_canary
-     enable_additional_rollback_groups: false
 
 Crashloop auto-rollback
 ------------------------
 
 When ``wait_for_deployment`` is active, PaaSTA can automatically roll back if the new
 version is persistently crashlooping (or OOMing - anything that restarts the underlying Pods).
-This is configured per deploy_group in deploy.yaml:
+This is configured for the whole service with a top-level key in deploy.yaml:
 
 * ``enable_crashloop_auto_rollback`` (boolean, optional): Enable or disable crashloop
   detection for this step.
@@ -231,7 +231,7 @@ Alert Manager auto-rollback
 When ``wait_for_deployment`` is active, PaaSTA can poll AlertManager for firing alerts
 targeting the deploy group and automatically roll back if the deployment appears unhealthy.
 Any AlertManager rule that fires for the service during a deployment can trigger a rollback.
-This is configured per deploy_group in deploy.yaml:
+This is configured for the whole service with a top-level key in deploy.yaml:
 
 * ``alertmanager_rollback`` (boolean, optional): Enable AlertManager-based auto-rollback
   for this deploy group. This is independent of ``auto_rollback`` (which only controls
