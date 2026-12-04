@@ -37,6 +37,11 @@ These are the keys that may exist in system configs:
   * ``cluster``: The name of the cluster this node is on.
     Example: ``"cluster": "uswest1-prod"``
 
+  * ``deployd_*``: Settings for on-demand Kubernetes reconciliation, including
+    the instance type, worker count, retry policy, and optional ZooKeeper queue.
+    See `On-demand Kubernetes reconciliation (deployd) <deployd.html>`_ for the
+    defaults, durability semantics, and rollout guidance.
+
   * ``dashboard_links``: A nested dictionary of cluster -> description -> URL of dashboard links.
     Example::
 
