@@ -2324,7 +2324,9 @@ def test_alert_gate_enabled(
     )
 
     assert mfdp.preexisting_alert_gate_enabled() is expected
-    assert (AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE in mfdp.machine.states) is expected
+    assert (
+        AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE in mfdp.machine.states
+    ) is expected
 
 
 def test_alert_gate_holds_deploy_until_proceed_is_clicked(
