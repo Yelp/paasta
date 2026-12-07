@@ -27,7 +27,7 @@ from botocore.exceptions import EndpointConnectionError
 from pytest import fixture
 from pytest import raises
 from slackclient import SlackClient
-from sticht.rollbacks.base import NO_PREEXISTING_ALERTS_STATE
+from sticht.rollbacks.base import AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
 from sticht.rollbacks.slo import SLOWatcher
 from sticht.rollbacks.sources.alertmanager import AlertManagerWatcher
 
@@ -2324,7 +2324,7 @@ def test_alert_gate_enabled(
     )
 
     assert mfdp.preexisting_alert_gate_enabled() is expected
-    assert (NO_PREEXISTING_ALERTS_STATE in mfdp.machine.states) is expected
+    assert (AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE in mfdp.machine.states) is expected
 
 
 def test_alert_gate_holds_deploy_until_proceed_is_clicked(
@@ -2337,13 +2337,13 @@ def test_alert_gate_holds_deploy_until_proceed_is_clicked(
 
     mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
 
-    assert mfdp.state == NO_PREEXISTING_ALERTS_STATE
+    assert mfdp.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
     assert "proceed" in mfdp.get_available_buttons()
 
     mfdp.trigger("proceed_button_clicked")
 
     assert mfdp.state_history == [
-        NO_PREEXISTING_ALERTS_STATE,
+        AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE,
         "start_deploy",
         "deploying",
     ]
@@ -2382,7 +2382,7 @@ def test_new_alert_at_alert_gate_does_not_start_a_rollback_countdown(
     # Nothing has been deployed yet, so there's nothing to roll back
     mfdp.trigger("alertmanager_started_failing")
 
-    assert mfdp.state == NO_PREEXISTING_ALERTS_STATE
+    assert mfdp.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
     assert not mfdp.is_auto_rollback_countdown_running()
 
 

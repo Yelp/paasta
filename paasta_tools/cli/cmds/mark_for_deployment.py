@@ -51,7 +51,7 @@ from botocore.config import Config
 from service_configuration_lib import read_deploy
 from slackclient import SlackClient
 from sticht import state_machine
-from sticht.rollbacks.base import NO_PREEXISTING_ALERTS_STATE
+from sticht.rollbacks.base import AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
 from sticht.rollbacks.base import RollbackSlackDeploymentProcess
 from sticht.rollbacks.slo import SLOWatcher
 
@@ -1564,10 +1564,13 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         return self.state in self.rollback_states
 
     def waiting_at_alert_gate(self) -> bool:
-        """Whether we're waiting for pre-existing alerts, i.e., nothing has been deployed yet.
+        """Whether the deploy is held at the alert gate, i.e., nothing has been deployed yet.
+
+        The gate state is named after what it waits for (no pre-existing alerts), so being in it means we ARE still
+        waiting: alerts were firing before the deploy and it holds until they resolve or someone clicks proceed.
 
         This getter exists so it can be a condition on transitions, since those need to be callables."""
-        return self.state == NO_PREEXISTING_ALERTS_STATE
+        return self.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
 
     def status_code_by_state(self) -> Mapping[str, int]:
         codes = {
