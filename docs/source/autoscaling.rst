@@ -232,7 +232,7 @@ The currently available decicion policies are:
 
   :moving_average_window_seconds:
     The number of seconds to load data points over in order to calculate the average.
-    Defaults to 1800s (30m).
+    Defaults to 300s (5m).
     Supported by the ``worker-load``, ``piscina`` and ``active-requests`` metrics providers.
 
 :bespoke:
