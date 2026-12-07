@@ -12,10 +12,10 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import enum
 import os
 import socket
 import time
-from enum import IntEnum
 from typing import Any
 from typing import Callable
 from typing import Dict
@@ -40,12 +40,12 @@ from paasta_tools.utils import load_system_paasta_config
 from paasta_tools.utils import load_v2_deployments_json
 
 
-class RollbackStatus(IntEnum):
+class RollbackStatus(enum.IntFlag):
     """Return code for composite rollback operation. Treat as bitwise flags."""
 
     OK = 0
-    FAILED_MARK = 1
-    FAILED_TAG = 2
+    FAILED_MARK = enum.auto()
+    FAILED_TAG = enum.auto()
 
 
 def get_currently_deployed_sha(
@@ -166,16 +166,15 @@ def rollback_deployment(
         commit=version.sha,
         image_version=version.image_version,
     )
+    returncode = min(1, returncode)
     if version != from_version and returncode == 0:
-        returncode = (
-            remote_git.create_rollback_tag(
-                git_url=git_url,
-                deploy_group=deploy_group,
-                bad_sha=from_version.sha,
-                image_version=from_version.image_version,
-            )
-            << 1
+        tag_returncode = remote_git.create_rollback_tag(
+            git_url=git_url,
+            deploy_group=deploy_group,
+            bad_sha=from_version.sha,
+            image_version=from_version.image_version,
         )
+        returncode = min(1, tag_returncode) << 1
     return RollbackStatus(returncode)
 
 

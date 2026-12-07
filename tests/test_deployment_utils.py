@@ -313,6 +313,8 @@ def test_log_event():
         (1, 0, deployment_utils.RollbackStatus.FAILED_MARK),
         (0, 1, deployment_utils.RollbackStatus.FAILED_TAG),
         (1, 1, deployment_utils.RollbackStatus.FAILED_MARK),
+        (1337, 0, deployment_utils.RollbackStatus.FAILED_MARK),
+        (0, 1337, deployment_utils.RollbackStatus.FAILED_TAG),
     ),
 )
 def test_rollback_deployment(mark_result, tag_result, expected):
