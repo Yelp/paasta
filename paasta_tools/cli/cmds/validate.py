@@ -67,6 +67,7 @@ from paasta_tools.long_running_service_tools import METRICS_PROVIDER_CPU
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_MEMORY
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_PISCINA
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_PROMQL
+from paasta_tools.long_running_service_tools import METRICS_PROVIDER_TEMPORAL
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_WORKER_LOAD
 from paasta_tools.long_running_service_tools import LongRunningServiceConfig
 from paasta_tools.paasta_service_config_loader import PaastaServiceConfigLoader
@@ -173,6 +174,10 @@ INVALID_AUTOSCALING_FIELDS = {
     }
     | _PROMQL_ONLY_FIELDS,
     METRICS_PROVIDER_WORKER_LOAD: {
+        "desired_active_requests_per_replica",
+    }
+    | _PROMQL_ONLY_FIELDS,
+    METRICS_PROVIDER_TEMPORAL: {
         "desired_active_requests_per_replica",
     }
     | _PROMQL_ONLY_FIELDS,
