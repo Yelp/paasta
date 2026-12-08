@@ -1676,6 +1676,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         # rollback itself being canceled
 
         self.cancel_auto_rollback_countdown(quiet=True)
+        self.alert_authors_about_rollback()
         self.update_slack_status(
             f"Rolling back ({self.deploy_group}) to {self.old_deployment_version}"
         )
@@ -1860,6 +1861,26 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             log.error("Caught exception in wait_for_deployment:")
             log.error(traceback.format_exc())
             self.trigger("deploy_errored")
+
+    def get_rollback_dm_text(self) -> str:
+        lines = [
+            f":rewind: `{self.service}` is being rolled back in `{self.deploy_group}`.",
+            f"Rolling back to `{self.old_deployment_version.short_sha_repr()}` from "
+            f"`{self.deployment_version.short_sha_repr()}`.",
+        ]
+        lines.append("You are listed as an author of this deploy.")
+        link = self.get_thread_link()
+        if link:
+            lines.append(f"For more information, see the deploy thread: {link}")
+        return "\n".join(lines)
+
+    def alert_authors_about_rollback(self) -> None:
+        try:
+            text = self.get_rollback_dm_text()
+            for username in sorted(set(self.authors or [])):
+                self.send_dm(username, text)
+        except Exception:
+            log.warning(f"Failed to DM authors: {traceback.format_exc()}")
 
     def on_enter_rolled_back(self) -> None:
         message = f"Finished rolling back to `{self.old_deployment_version.short_sha_repr()}` in {self.deploy_group}"

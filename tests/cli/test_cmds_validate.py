@@ -13,6 +13,7 @@
 # limitations under the License.
 import datetime
 import os
+from typing import List
 from unittest import mock
 from unittest.mock import patch
 
@@ -30,6 +31,7 @@ from paasta_tools.cli.cmds.validate import _check_smartstack_proxied_through
 from paasta_tools.cli.cmds.validate import _check_smartstack_valid_proxy
 from paasta_tools.cli.cmds.validate import _get_etc_services
 from paasta_tools.cli.cmds.validate import _get_etc_services_entry
+from paasta_tools.cli.cmds.validate import _validate_cidrs
 from paasta_tools.cli.cmds.validate import check_monitoring_file_exists
 from paasta_tools.cli.cmds.validate import check_secrets_for_instance
 from paasta_tools.cli.cmds.validate import check_service_path
@@ -43,6 +45,7 @@ from paasta_tools.cli.cmds.validate import paasta_validate
 from paasta_tools.cli.cmds.validate import paasta_validate_soa_configs
 from paasta_tools.cli.cmds.validate import validate_autoscaling_configs
 from paasta_tools.cli.cmds.validate import validate_cpu_burst
+from paasta_tools.cli.cmds.validate import validate_firewall_cidrs
 from paasta_tools.cli.cmds.validate import validate_instance_names
 from paasta_tools.cli.cmds.validate import validate_min_max_instances
 from paasta_tools.cli.cmds.validate import validate_paasta_objects
@@ -55,9 +58,11 @@ from paasta_tools.cli.cmds.validate import validate_smartstack
 from paasta_tools.cli.cmds.validate import validate_tron
 from paasta_tools.cli.cmds.validate import validate_unique_instance_names
 from paasta_tools.eks_tools import EksDeploymentConfig
+from paasta_tools.long_running_service_tools import ALL_METRICS_PROVIDERS
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_ACTIVE_REQUESTS
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_CPU
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_MEMORY
+from paasta_tools.long_running_service_tools import METRICS_PROVIDER_TEMPORAL
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_WORKER_LOAD
 from paasta_tools.long_running_service_tools import LongRunningServiceConfig
 from paasta_tools.utils import SystemPaastaConfig
@@ -502,6 +507,24 @@ def test_get_schema_missing():
         get_schema_validator("fake_schema")
 
 
+@pytest.mark.parametrize(
+    "provider_type,expected",
+    [(provider, True) for provider in ALL_METRICS_PROVIDERS]
+    + [("not-a-real-provider", False)],
+)
+@patch("paasta_tools.cli.cmds.validate.get_file_contents", autospec=True)
+def test_autoscaling_metrics_provider_type_schema(
+    mock_get_file_contents, provider_type, expected
+):
+    mock_get_file_contents.return_value = f"""
+main:
+    autoscaling:
+        metrics_providers:
+        - type: {provider_type}
+"""
+    assert validate_schema("unused_service_path.yaml", "eks") is expected
+
+
 @patch("paasta_tools.cli.cmds.validate.get_file_contents", autospec=True)
 def test_k8s_namespace_schema_good(mock_get_file_contents, capsys):
     mock_get_file_contents.return_value = """
@@ -563,6 +586,48 @@ def test_validate_instance_names(mock_get_file_contents, capsys):
     assert not validate_instance_names(fake_instances, "fake_path")
     output, _ = capsys.readouterr()
     assert "Length of instance name" in output
+
+
+def test_validate_firewall_cidrs_valid():
+    config = {
+        "main": {
+            "firewall": {
+                "egress": [
+                    {"to_cidrs": ["52.94.0.0/16", "10.0.0.0/8"], "ports": []},
+                    {"to_services": ["some-service"]},
+                ],
+                "ingress": [
+                    {"from_cidrs": ["10.0.0.0/8"], "ports": []},
+                ],
+            }
+        }
+    }
+    assert validate_firewall_cidrs(config, "fake_path/eks-fake-cluster.yaml")
+
+
+@pytest.mark.parametrize(
+    "bad_cidr", ["not-a-cidr", "52.94.0.999/16", "10.0.0.0/33", "10.0.0.1/8"]
+)
+def test_validate_cidrs_invalid(bad_cidr):
+    errors: List[str] = []
+    _validate_cidrs({"to_cidrs": [bad_cidr]}, "egress", "main", errors)
+    assert errors == [f"main.egress.to_cidrs: {bad_cidr}"]
+
+
+def test_validate_cidrs_valid():
+    errors: List[str] = []
+    _validate_cidrs(
+        {"to_cidrs": ["10.0.0.0/8"], "ports": [{"protocol": "TCP", "port": 443}]},
+        "egress",
+        "main",
+        errors,
+    )
+    assert errors == []
+
+
+def test_validate_firewall_cidrs_absent_block():
+    assert validate_firewall_cidrs({"main": {"cpus": 0.5}}, "fake_path")
+    assert validate_firewall_cidrs({"main": {}}, "fake_path")
 
 
 @pytest.mark.parametrize(
@@ -1127,6 +1192,12 @@ def test_rollback_validate_schema_invalid(mock_content, capsys):
         ("RING_HASH", "':authority'", True),
         ("RING_HASH", "''", False),
         ("RING_HASH", "1", False),
+        ("RING_HASH", "x_user.id~", True),
+        ("RING_HASH", "':'", False),
+        ("RING_HASH", "'::authority'", False),
+        ("RING_HASH", "'x-user id'", False),
+        ("RING_HASH", "'x-user:id'", False),
+        ("RING_HASH", "'x-user/id'", False),
         ("RING_HASH", "{name: x-user-id}", False),
         ("RING_HASH", "[x-user-id]", False),
         ("ROUND_ROBIN", "x-user-id", False),
@@ -1518,6 +1589,39 @@ def test_check_secrets_for_instance_missing_secret(
             [],
             "kubernetes",
             True,
+        ),
+        (
+            {
+                "metrics_providers": [
+                    {"type": METRICS_PROVIDER_TEMPORAL, "setpoint": 0.8}
+                ]
+            },
+            [],
+            "eks",
+            True,
+        ),
+        (
+            {
+                "metrics_providers": [
+                    {
+                        "type": METRICS_PROVIDER_TEMPORAL,
+                        "desired_active_requests_per_replica": 2,
+                    }
+                ]
+            },
+            [],
+            "eks",
+            False,
+        ),
+        (
+            {
+                "metrics_providers": [
+                    {"type": METRICS_PROVIDER_TEMPORAL, "metrics_query": "up"}
+                ]
+            },
+            [],
+            "eks",
+            False,
         ),
     ],
 )

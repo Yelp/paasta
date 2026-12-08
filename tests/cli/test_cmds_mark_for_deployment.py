@@ -2494,3 +2494,88 @@ def test_MarkForDeployProcess_on_enter_rolling_back_waits_on_prior_groups_only_i
 
     assert mock_thread.call_args.kwargs["args"] == expected_args
     mock_thread.return_value.start.assert_called_once_with()
+
+
+def make_dm_process(authors):
+    """A stand-in for MarkForDeploymentProcess; the DM text is a mock."""
+    fake = MagicMock()
+    fake.authors = authors
+    return fake
+
+
+def test_dm_authors_about_rollback_dms_each_author():
+    fake = make_dm_process(authors=["bravo", "alpha"])
+
+    mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
+
+    text = fake.get_rollback_dm_text.return_value
+    assert fake.send_dm.call_args_list == [call("alpha", text), call("bravo", text)]
+
+
+def test_dm_authors_about_rollback_dms_duplicate_authors_once():
+    fake = make_dm_process(authors=["alpha", "alpha"])
+
+    mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
+
+    fake.send_dm.assert_called_once_with(
+        "alpha", fake.get_rollback_dm_text.return_value
+    )
+
+
+@pytest.mark.parametrize("authors", [None, []])
+def test_dm_authors_about_rollback_without_authors_dms_nobody(authors):
+    fake = make_dm_process(authors=authors)
+
+    mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
+
+    fake.send_dm.assert_not_called()
+
+
+def test_dm_authors_about_rollback_never_raises():
+    fake = make_dm_process(authors=["alpha"])
+    fake.send_dm.side_effect = Exception("boom")
+
+    mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
+
+
+def make_rollback_text_process(link):
+    fake = MagicMock()
+    fake.service = "service"
+    fake.deploy_group = "prod.non_canary"
+    fake.deployment_version = DeploymentVersion(sha="a" * 40, image_version=None)
+    fake.old_deployment_version = DeploymentVersion(sha="b" * 40, image_version=None)
+    fake.get_thread_link.return_value = link
+    return fake
+
+
+def test_get_rollback_dm_text():
+    fake = make_rollback_text_process(link="https://slack/thread")
+
+    text = mark_for_deployment.MarkForDeploymentProcess.get_rollback_dm_text(fake)
+
+    assert "bbbbbbbb" in text
+    assert "aaaaaaaa" in text
+    assert "https://slack/thread" in text
+
+
+def test_get_rollback_dm_text_omits_thread_link_when_there_is_none():
+    fake = make_rollback_text_process(link=None)
+
+    text = mark_for_deployment.MarkForDeploymentProcess.get_rollback_dm_text(fake)
+
+    assert "http" not in text
+
+
+def test_on_enter_rolled_back_does_not_dm_authors():
+    fake = MagicMock()
+    fake.service = "service"
+    fake.deploy_group = "prod.non_canary"
+    fake.old_deployment_version = DeploymentVersion(sha="b" * 40, image_version=None)
+    fake.auto_abandon_delay = 600
+
+    with patch("paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True):
+        mark_for_deployment.MarkForDeploymentProcess.on_enter_rolled_back(fake)
+
+    fake.alert_authors_about_rollback.assert_not_called()
+    # the rollback's later steps still happen
+    fake.start_timer.assert_called_once_with(600, "auto_abandon", "abandon")

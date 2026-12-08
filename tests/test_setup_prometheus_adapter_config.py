@@ -9,6 +9,7 @@ from paasta_tools.long_running_service_tools import METRICS_PROVIDER_ACTIVE_REQU
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_CPU
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_MEMORY
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_PISCINA
+from paasta_tools.long_running_service_tools import METRICS_PROVIDER_TEMPORAL
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_WORKER_LOAD
 from paasta_tools.setup_prometheus_adapter_config import _minify_promql
 from paasta_tools.setup_prometheus_adapter_config import (
@@ -25,6 +26,9 @@ from paasta_tools.setup_prometheus_adapter_config import (
 )
 from paasta_tools.setup_prometheus_adapter_config import (
     create_shared_piscina_scaling_rule,
+)
+from paasta_tools.setup_prometheus_adapter_config import (
+    create_shared_temporal_scaling_rule,
 )
 from paasta_tools.setup_prometheus_adapter_config import (
     create_shared_worker_load_scaling_rule,
@@ -291,6 +295,11 @@ def test_get_rules_for_service_instance(
             "piscina_pool_utilization",
             "piscina-prom",
         ),
+        (
+            create_shared_temporal_scaling_rule,
+            "temporal_worker_task_slots_used",
+            "temporal-prom",
+        ),
     ],
 )
 def test_create_shared_scaling_rule(
@@ -313,6 +322,18 @@ def test_create_shared_scaling_rule(
     assert "paasta_service='" not in rule["metricsQuery"].replace(
         "paasta_service='<<index .LabelValuesByName", ""
     )
+
+
+def test_create_shared_temporal_scaling_rule() -> None:
+    rule = create_shared_temporal_scaling_rule("test_cluster", 1800)
+    query = rule["metricsQuery"]
+
+    assert f"temporal_worker_task_slots_used{{{LABEL_MATCHERS}}}" in query
+    assert f"temporal_worker_task_slots_available{{{LABEL_MATCHERS}}}" in query
+    assert "task_queue" in query
+    # guard against 0/0 when a pool has no slots
+    assert "clamp_min(" in query
+    assert "namespace" not in query.replace("namespace=~'paastasvc-.*'", "")
 
 
 def _make_instance_config(
@@ -382,6 +403,23 @@ def test_create_prometheus_adapter_config_shared_rules_multiple_windows() -> Non
     assert len(worker_load_rules) == 2
     names = {r["name"]["as"] for r in worker_load_rules}
     assert names == {"worker-load-prom-1800", "worker-load-prom-300"}
+
+
+def test_create_prometheus_adapter_config_shared_temporal_rule() -> None:
+    with mock.patch(
+        "paasta_tools.setup_prometheus_adapter_config.get_services_for_cluster",
+        autospec=True,
+        return_value=[("svc_a", "inst1"), ("svc_b", "inst1")],
+    ), mock.patch(
+        "paasta_tools.setup_prometheus_adapter_config.PaastaServiceConfigLoader",
+        autospec=True,
+    ) as mock_loader_cls:
+        mock_loader_cls.return_value.instance_configs.return_value = [
+            _make_instance_config(METRICS_PROVIDER_TEMPORAL, 1800),
+        ]
+        config = create_prometheus_adapter_config("test_cluster", Path("/fake/soa"))
+
+    assert [r["name"]["as"] for r in config["rules"]] == ["temporal-prom-1800"]
 
 
 @pytest.mark.parametrize(

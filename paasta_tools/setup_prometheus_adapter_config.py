@@ -62,6 +62,7 @@ from paasta_tools.long_running_service_tools import METRICS_PROVIDER_CPU
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_MEMORY
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_PISCINA
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_PROMQL
+from paasta_tools.long_running_service_tools import METRICS_PROVIDER_TEMPORAL
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_WORKER_LOAD
 from paasta_tools.paasta_service_config_loader import PaastaServiceConfigLoader
 from paasta_tools.utils import DEFAULT_SOA_DIR
@@ -731,6 +732,82 @@ def create_shared_piscina_scaling_rule(
     }
 
 
+def create_shared_temporal_scaling_rule(
+    paasta_cluster: str,
+    moving_average_window: int,
+) -> PrometheusAdapterRule:
+    metric_name = get_prometheus_metric_name(
+        METRICS_PROVIDER_TEMPORAL, moving_average_window
+    )
+    worker_filter_terms = "<<.LabelMatchers>>"
+    pool_labels = "kube_pod, kube_deployment, worker_type, task_queue"
+
+    slots_used = f"""
+        sum by ({pool_labels}) (
+            temporal_worker_task_slots_used{{{worker_filter_terms}}}
+        )
+    """
+    slots_available = f"""
+        sum by ({pool_labels}) (
+            temporal_worker_task_slots_available{{{worker_filter_terms}}}
+        )
+    """
+    # clamp_min avoids 0/0 = NaN for a pool with no slots (used is 0 there too,
+    # so its utilization becomes 0 rather than NaN).
+    utilization_per_pool_per_instance = f"""
+        {slots_used}
+        / on ({pool_labels})
+        clamp_min({slots_used} + on ({pool_labels}) {slots_available}, 1)
+    """
+    load_of_busiest_pool = f"""
+        max by (kube_deployment) (
+            sum by (kube_deployment, worker_type, task_queue) (
+                {utilization_per_pool_per_instance}
+            )
+        )
+    """
+    replicas_filter_terms = (
+        f"paasta_cluster='{paasta_cluster}',namespace=~'paastasvc-.*'"
+    )
+    deployment_labels_filter_terms = f"paasta_cluster='{paasta_cluster}',namespace=~'paastasvc-.*',label_paasta_yelp_com_service='<<index .LabelValuesByName \"paasta_service\">>',label_paasta_yelp_com_instance='<<index .LabelValuesByName \"paasta_instance\">>'"
+    missing_instances = f"""
+        (clamp_min(
+            label_replace(
+                kube_deployment_status_replicas_ready{{{replicas_filter_terms}}}
+                * on (deployment)
+                kube_deployment_labels{{{deployment_labels_filter_terms}}},
+                "kube_deployment", "$1", "deployment", "(.*)")
+            - on (kube_deployment)
+            count by (kube_deployment) (
+                count by (kube_pod, kube_deployment) (
+                    temporal_worker_task_slots_available{{{worker_filter_terms}}}
+                )
+            ),
+            0
+        ) or on() vector(0))
+    """
+    total_load = f"""
+    (
+        {load_of_busiest_pool}
+        + ignoring(kube_deployment) group_left()
+        {missing_instances}
+    )
+    """
+    total_load_smoothed = f"""
+        avg_over_time(
+            (
+                {total_load}
+            )[{moving_average_window}s:]
+        )
+    """
+    return {
+        "name": {"as": metric_name},
+        "seriesQuery": f"temporal_worker_task_slots_used{{paasta_cluster='{paasta_cluster}'}}",
+        "resources": {"template": "kube_<<.Resource>>"},
+        "metricsQuery": _minify_promql(total_load_smoothed),
+    }
+
+
 def create_shared_scaling_rule(
     paasta_cluster: str,
     provider_type: str,
@@ -742,6 +819,10 @@ def create_shared_scaling_rule(
         )
     if provider_type == METRICS_PROVIDER_PISCINA:
         return create_shared_piscina_scaling_rule(paasta_cluster, moving_average_window)
+    if provider_type == METRICS_PROVIDER_TEMPORAL:
+        return create_shared_temporal_scaling_rule(
+            paasta_cluster, moving_average_window
+        )
     raise ValueError(f"unknown templateable provider type: {provider_type}")
 
 
@@ -791,6 +872,7 @@ def create_prometheus_adapter_config(
     Currently supports the following metrics providers:
         * worker-load
         * piscina
+        * temporal
         * active-requests
         * arbitrary-promql
     """

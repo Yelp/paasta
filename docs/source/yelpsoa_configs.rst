@@ -480,7 +480,7 @@ instance MAY have:
     * ``metrics_providers``: A list of data sources to use for autoscaling:
 
         * ``type``: Which method the autoscaler will use to determine a service's utilization.
-          Should be ``cpu``, ``worker-load``, ``active-requests``, ``piscina``, or ``arbitrary-promql``.
+          Should be ``cpu``, ``worker-load``, ``temporal``, ``active-requests``, ``piscina``, or ``arbitrary-promql``.
 
         * ``decision_policy``: Which method the autoscaler will use to determine when to autoscale a service.
           Should be ``proportional`` or ``bespoke``.
@@ -528,6 +528,55 @@ instance MAY have:
     need to be available for monitoring purposes. If less than ``replication_threshold``
     percent instances of a service's backends are available, the monitoring
     scripts will send a CRITICAL alert.
+
+  * ``firewall``: Optional. Limits the network traffic this instance can send and
+    receive. When you add a ``firewall`` block, PaaSTA blocks all traffic except:
+
+    * the rules you list under ``egress`` (outbound) and ``ingress`` (inbound)
+    * a default set of rules that every instance gets, covering
+      generally-expected traffic (e.g. DNS, monitoring tools, etc.)
+
+    For example:
+
+    .. code-block:: yaml
+        main:
+          cpus: 0.5
+          firewall:
+            egress:
+              # allow HTTPS to vendor-published CIDR ranges
+              - to_cidrs:
+                  - 52.94.0.0/16   # AWS
+                  - 140.82.0.0/16  # GitHub
+                ports:
+                  - protocol: TCP
+                    port: 443
+              # allow the 1025-65535 port range to an internal host
+              - to_cidrs:
+                  - 10.123.45.67/32
+                ports:
+                  - protocol: TCP
+                    port: 1025
+                    end_port: 65535
+            ingress:
+              # allow internal traffic on 8080
+              - from_cidrs:
+                  - 10.0.0.0/8
+                ports:
+                  - protocol: TCP
+                    port: 8080
+
+
+    Each rule must have at least one of these:
+    * ``to_cidrs`` / ``from_cidrs``: a list of IPv4 CIDR blocks, such as
+      ``52.94.0.0/16``.
+
+    .. NOTE:: IPv6 addresses and domain names aren't supported yet.
+
+    ``ports`` is optional. If you leave it out, the rule allows all ports. Each
+    port entry has ``protocol`` and ``port``; add ``end_port`` for an inclusive
+    range (``port: 1, end_port: 1000``).
+
+    Under the hood, PaaSTA puts these rules into a Kubernetes NetworkPolicy.
 
   * ``healthcheck_mode``: One of ``cmd``, ``tcp``, ``http``, or ``https``.
     If set to ``http`` or ``https``, a ``curl`` command will be executed
@@ -1028,12 +1077,11 @@ Routing and Reliability
     Defaults to `"ROUND_ROBIN"`.
  * ``hash_header``: The name of the request header whose value is hashed to
    pick an upstream host, so requests with the same header value consistently
-   go to the same host. Requires ``lb_policy`` to be ``RING_HASH``
-
-   If ``lb_policy`` is ``RING_HASH`` and ``hash_header`` is not
-   set, the ``hash_key_header`` header is hashed by default. Setting
-   ``hash_header`` replaces this default. Requests without the hashed header are
-   sent to a random host.
+   go to the same host. Requires ``lb_policy`` to be ``RING_HASH``. Must be a
+   valid HTTP header name (optionally prefixed with ``:`` for pseudo-headers
+   such as ``:authority``). There is no default; ``hash_header`` must be set
+   explicitly to hash on a header. Requests without the hashed header are sent
+   to a random host.
 
    Example::
 
