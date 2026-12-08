@@ -2257,6 +2257,23 @@ def test_additional_rollback_groups_arg_parsing(extra_args, expected):
     assert args.additional_rollback_groups == expected
 
 
+def _deploy_refs(shas_by_group):
+    """git refs as list_remote_refs would return them, with one deploy tag per group."""
+    return {
+        f"refs/tags/paasta-{group}-20240101T000000-deploy": sha
+        for group, sha in shas_by_group.items()
+    }
+
+
+# every group the rollback tests mention, all still on the commit being rolled back
+ALL_GROUPS_ON_BAD_COMMIT = _deploy_refs(
+    {
+        group: "bad_commit"
+        for group in ("prod.canary", "prod.broken", "prod.other", "prod.non_canary")
+    }
+)
+
+
 def _make_rollback_process(additional_rollback_groups):
     return WrappedMarkForDeploymentProcess(
         service="service",
@@ -2301,6 +2318,10 @@ def test_MarkForDeployProcess_start_rollback_additional_rollback_groups(
     ) as mock_mfd, patch(
         "paasta_tools.remote_git.create_rollback_tag", autospec=True, return_value=0
     ) as mock_tag, patch(
+        "paasta_tools.remote_git.list_remote_refs",
+        autospec=True,
+        return_value=ALL_GROUPS_ON_BAD_COMMIT,
+    ), patch(
         "paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True
     ):
         mfdp = _make_rollback_process(additional_rollback_groups)
@@ -2337,6 +2358,10 @@ def test_MarkForDeployProcess_start_rollback_previous_group_failure_only_warns(
     ) as mock_mfd, patch(
         "paasta_tools.remote_git.create_rollback_tag", autospec=True, return_value=0
     ) as mock_tag, patch(
+        "paasta_tools.remote_git.list_remote_refs",
+        autospec=True,
+        return_value=ALL_GROUPS_ON_BAD_COMMIT,
+    ), patch(
         "paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True
     ):
         mfdp = _make_rollback_process(["prod.canary"])
@@ -2377,6 +2402,10 @@ def test_MarkForDeployProcess_start_rollback_remembers_only_marked_prior_groups(
     ), patch(
         "paasta_tools.remote_git.create_rollback_tag", autospec=True, return_value=0
     ), patch(
+        "paasta_tools.remote_git.list_remote_refs",
+        autospec=True,
+        return_value=ALL_GROUPS_ON_BAD_COMMIT,
+    ), patch(
         "paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True
     ):
         mfdp = _make_rollback_process(["prod.canary", "prod.broken", "prod.other"])
@@ -2391,6 +2420,110 @@ def test_MarkForDeployProcess_start_rollback_remembers_only_marked_prior_groups(
 
     # prod.broken failed to roll back, so there is nothing to wait on for it
     assert mfdp.rolled_back_groups == ["prod.canary", "prod.other"]
+
+
+def _run_start_rollback(additional_rollback_groups, refs=None, refs_error=None):
+    """Runs on_enter_start_rollback with git returning refs (or raising refs_error); returns what happened."""
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
+        autospec=True,
+    ), patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+        autospec=True,
+        return_value=0,
+    ) as mock_mfd, patch(
+        "paasta_tools.remote_git.create_rollback_tag", autospec=True, return_value=0
+    ), patch(
+        "paasta_tools.remote_git.list_remote_refs",
+        autospec=True,
+        return_value=refs,
+        side_effect=refs_error,
+    ) as mock_list_remote_refs, patch(
+        "paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True
+    ):
+        mfdp = _make_rollback_process(additional_rollback_groups)
+        with patch.object(mfdp, "trigger", autospec=True) as mock_trigger, patch.object(
+            mfdp, "update_slack_status", autospec=True
+        ), patch.object(
+            mfdp, "update_slack_thread", autospec=True
+        ) as mock_thread, patch.object(
+            mfdp, "cancel_auto_rollback_countdown", autospec=True
+        ), patch.object(
+            mfdp, "deploy_group_is_set_to_notify", autospec=True, return_value=False
+        ):
+            mfdp.on_enter_start_rollback()
+    return mfdp, mock_mfd, mock_trigger, mock_thread, mock_list_remote_refs
+
+
+def test_MarkForDeployProcess_start_rollback_skips_prior_group_on_another_sha(
+    mock_periodically_update_slack,
+):
+    refs = _deploy_refs({"prod.canary": "new_commit", "prod.other": "bad_commit"})
+
+    mfdp, mock_mfd, mock_trigger, mock_thread, _ = _run_start_rollback(
+        ["prod.canary", "prod.other"], refs=refs
+    )
+
+    assert [c.kwargs["deploy_group"] for c in mock_mfd.call_args_list] == [
+        "prod.non_canary",
+        "prod.other",
+    ]
+    assert mfdp.rolled_back_groups == ["prod.other"]
+    assert any(
+        "Not rolling back prior deploy group `prod.canary`: it is on `new_comm`, not `bad_comm`"
+        in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_start_rollback_skips_prior_group_without_deploy_tag(
+    mock_periodically_update_slack,
+):
+    mfdp, mock_mfd, mock_trigger, mock_thread, _ = _run_start_rollback(
+        ["prod.canary"], refs={}
+    )
+
+    assert [c.kwargs["deploy_group"] for c in mock_mfd.call_args_list] == [
+        "prod.non_canary"
+    ]
+    assert mfdp.rolled_back_groups == []
+    assert any(
+        "it is on `no deployment`" in c.args[0] for c in mock_thread.call_args_list
+    )
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_start_rollback_without_git_tags_only_rolls_back_main_group(
+    mock_periodically_update_slack,
+):
+    mfdp, mock_mfd, mock_trigger, mock_thread, _ = _run_start_rollback(
+        ["prod.canary", "prod.other"], refs_error=Exception("boom")
+    )
+
+    assert [c.kwargs["deploy_group"] for c in mock_mfd.call_args_list] == [
+        "prod.non_canary"
+    ]
+    assert mfdp.rolled_back_groups == []
+    assert any(
+        "Could not read the deploy tags (boom)" in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+@pytest.mark.parametrize("additional_rollback_groups", [[], ["prod.non_canary"]])
+def test_MarkForDeployProcess_start_rollback_does_not_read_git_tags_without_prior_groups(
+    mock_periodically_update_slack, additional_rollback_groups
+):
+    _, mock_mfd, _, _, mock_list_remote_refs = _run_start_rollback(
+        additional_rollback_groups, refs={}
+    )
+
+    mock_list_remote_refs.assert_not_called()
+    assert [c.kwargs["deploy_group"] for c in mock_mfd.call_args_list] == [
+        "prod.non_canary"
+    ]
 
 
 @pytest.mark.parametrize(

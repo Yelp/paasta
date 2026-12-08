@@ -91,6 +91,7 @@ from paasta_tools.utils import _log
 from paasta_tools.utils import _log_audit
 from paasta_tools.utils import format_tag
 from paasta_tools.utils import get_git_url
+from paasta_tools.utils import get_latest_deployment_tag
 from paasta_tools.utils import get_paasta_tag_from_deploy_group
 from paasta_tools.utils import get_rollback_tags_for_sha
 from paasta_tools.utils import get_username
@@ -1695,8 +1696,30 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             )
 
             self.rolled_back_groups = []
-            for prior_group in self.additional_rollback_groups:
-                if prior_group == self.deploy_group:
+            prior_groups = [
+                group
+                for group in self.additional_rollback_groups
+                if group != self.deploy_group
+            ]
+            # only roll back a prior group that is still on the version we're rolling back from: if something else
+            # (e.g., a pipelined deploy) has moved it since, rolling it back would clobber that. We read the deploy
+            # tags from git (like generate_deployments_for_service) rather than deployments.json, which can lag
+            refs: Dict[str, str] = {}
+            if prior_groups:
+                try:
+                    refs = remote_git.list_remote_refs(self.git_url)
+                except Exception as e:
+                    self.update_slack_thread(
+                        f"WARNING: Could not read the deploy tags ({e}), so not rolling back the prior deploy groups."
+                    )
+                    prior_groups = []
+            for prior_group in prior_groups:
+                _, current_sha, _ = get_latest_deployment_tag(refs, prior_group)
+                if current_sha != self.commit:
+                    self.update_slack_thread(
+                        f"Not rolling back prior deploy group `{prior_group}`: it is on "
+                        f"`{current_sha[:8] if current_sha else 'no deployment'}`, not `{self.commit[:8]}`."
+                    )
                     continue
                 if self.roll_back_deploy_group(prior_group) != 0:
                     self.update_slack_thread(
@@ -1782,18 +1805,20 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         # instance_configs_per_cluster and progress are only tracked for our own deploy group: wait_for_deployment()
         # looks the instances up itself if it isn't given any, and progress would otherwise be shared between groups
         is_own_deploy_group = deploy_group == self.deploy_group
+        instance_configs_per_cluster = (
+            self.instance_configs_per_cluster if is_own_deploy_group else None
+        )
+        progress = self.progress if is_own_deploy_group else None
         wait_for_deployment_task = asyncio.create_task(
             wait_for_deployment(
                 service=self.service,
                 deploy_group=deploy_group,
-                instance_configs_per_cluster=self.instance_configs_per_cluster
-                if is_own_deploy_group
-                else None,
+                instance_configs_per_cluster=instance_configs_per_cluster,
                 git_sha=target_commit,
                 image_version=target_image_version,
                 soa_dir=self.soa_dir,
                 timeout=self.timeout,
-                progress=self.progress if is_own_deploy_group else None,
+                progress=progress,
                 polling_interval=self.polling_interval,
                 diagnosis_interval=self.diagnosis_interval,
                 time_before_first_diagnosis=self.time_before_first_diagnosis,

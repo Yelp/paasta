@@ -172,6 +172,8 @@ Rolling back earlier deploy groups
 
 When a step is rolled back (automatically, or from Slack), PaaSTA also rolls back the deploy groups that ran
 earlier in the pipeline, and any parallel siblings of the step, to the same version.
+A prior group is only rolled back if it is still on the version being rolled back from (according to its deploy tags in git):
+a group that something else has since moved to another version (e.g., a pipelined deploy) is left alone.
 This is configured for the whole service with a top-level key in deploy.yaml:
 
 * ``auto_rollback_prior_deploy_groups`` (boolean, optional): Set to ``false`` to roll back only the deploy group
