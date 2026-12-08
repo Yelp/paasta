@@ -55,6 +55,7 @@ Submodules
    paasta_tools.dump_locally_running_services
    paasta_tools.eks_tools
    paasta_tools.envoy_tools
+   paasta_tools.firewall_tools
    paasta_tools.flink_tools
    paasta_tools.flinkeks_tools
    paasta_tools.generate_authenticating_services
