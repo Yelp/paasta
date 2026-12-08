@@ -58,9 +58,11 @@ from paasta_tools.cli.cmds.validate import validate_smartstack
 from paasta_tools.cli.cmds.validate import validate_tron
 from paasta_tools.cli.cmds.validate import validate_unique_instance_names
 from paasta_tools.eks_tools import EksDeploymentConfig
+from paasta_tools.long_running_service_tools import ALL_METRICS_PROVIDERS
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_ACTIVE_REQUESTS
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_CPU
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_MEMORY
+from paasta_tools.long_running_service_tools import METRICS_PROVIDER_TEMPORAL
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_WORKER_LOAD
 from paasta_tools.long_running_service_tools import LongRunningServiceConfig
 from paasta_tools.utils import SystemPaastaConfig
@@ -503,6 +505,24 @@ def test_get_schema_tron_found():
 def test_get_schema_missing():
     with pytest.raises(FileNotFoundError):
         get_schema_validator("fake_schema")
+
+
+@pytest.mark.parametrize(
+    "provider_type,expected",
+    [(provider, True) for provider in ALL_METRICS_PROVIDERS]
+    + [("not-a-real-provider", False)],
+)
+@patch("paasta_tools.cli.cmds.validate.get_file_contents", autospec=True)
+def test_autoscaling_metrics_provider_type_schema(
+    mock_get_file_contents, provider_type, expected
+):
+    mock_get_file_contents.return_value = f"""
+main:
+    autoscaling:
+        metrics_providers:
+        - type: {provider_type}
+"""
+    assert validate_schema("unused_service_path.yaml", "eks") is expected
 
 
 @patch("paasta_tools.cli.cmds.validate.get_file_contents", autospec=True)
@@ -1563,6 +1583,39 @@ def test_check_secrets_for_instance_missing_secret(
             [],
             "kubernetes",
             True,
+        ),
+        (
+            {
+                "metrics_providers": [
+                    {"type": METRICS_PROVIDER_TEMPORAL, "setpoint": 0.8}
+                ]
+            },
+            [],
+            "eks",
+            True,
+        ),
+        (
+            {
+                "metrics_providers": [
+                    {
+                        "type": METRICS_PROVIDER_TEMPORAL,
+                        "desired_active_requests_per_replica": 2,
+                    }
+                ]
+            },
+            [],
+            "eks",
+            False,
+        ),
+        (
+            {
+                "metrics_providers": [
+                    {"type": METRICS_PROVIDER_TEMPORAL, "metrics_query": "up"}
+                ]
+            },
+            [],
+            "eks",
+            False,
         ),
     ],
 )
