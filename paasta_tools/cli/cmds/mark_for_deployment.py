@@ -876,6 +876,8 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         ),
     ) -> None:
         self.additional_rollback_groups: List[str] = additional_rollback_groups or []
+        # prior deploy groups that were rolled back are rolled forward to new version
+        self.rolled_back_groups: List[str] = []
         self.service = service
         self.deploy_info = deploy_info
         self.deploy_group = deploy_group
@@ -1114,8 +1116,50 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                     else ""
                 )
             )
+            self.roll_forward_prior_groups()
             log.debug("triggering mfd_succeeded")
             self.trigger("mfd_succeeded")
+
+    def roll_forward_prior_groups(self) -> None:
+        """Marks the prior deploy groups we rolled back for the new version again, so rolling forward undoes all of
+        the rollback, not just self.deploy_group's."""
+        if not self.rolled_back_groups:
+            return
+        # like on_enter_start_rollback, only touch a group that is still on the version we rolled it back to: if
+        # something else has moved it since, rolling it forward would clobber that
+        try:
+            refs = remote_git.list_remote_refs(self.git_url)
+        except Exception as e:
+            self.update_slack_thread(
+                f"WARNING: Could not read the deploy tags ({e}), so not rolling forward the prior deploy groups."
+            )
+            self.rolled_back_groups = []
+            return
+        for prior_group in self.rolled_back_groups:
+            _, current_sha, _ = get_latest_deployment_tag(refs, prior_group)
+            if current_sha != self.old_git_sha:
+                formatted_version = current_sha[:8] if current_sha else "no deployment"
+                self.update_slack_thread(
+                    f"Not rolling forward prior deploy group `{prior_group}`: "
+                    f"it is on {formatted_version}, not `{self.old_git_sha[:8]}`."
+                )
+                continue
+            return_code = mark_for_deployment(
+                git_url=self.git_url,
+                deploy_group=prior_group,
+                service=self.service,
+                commit=self.commit,
+                image_version=self.image_version,
+            )
+            if return_code != 0:
+                self.update_slack_thread(
+                    f"WARNING: Failed to roll forward prior deploy group `{prior_group}`."
+                )
+            else:
+                self.update_slack_thread(
+                    f"Marked `{self.deployment_version.short_sha_repr()}` for {prior_group}."
+                )
+        self.rolled_back_groups = []
 
     def schedule_paasta_status_reminder(self) -> None:
         def waiting_on_to_status(
@@ -1633,7 +1677,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                 )
             )
 
-            rolled_back_groups: List[str] = []
+            self.rolled_back_groups = []
             prior_groups = [
                 group
                 for group in self.additional_rollback_groups
@@ -1673,16 +1717,16 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                         f"WARNING: Failed to create rollback tag for `{self.commit[:8]}` on `{prior_group}`. "
                         "Jenkins will automatically re-deploy this commit in the near future!"
                     )
-                rolled_back_groups.append(prior_group)
+                self.rolled_back_groups.append(prior_group)
                 self.update_slack_thread(
                     f"Marked `{self.old_git_sha[:8]}` for {prior_group}."
                 )
 
             # we only wait for the deploy group that triggered the rollback to finish rolling back
-            if rolled_back_groups:
+            if self.rolled_back_groups:
                 self.update_slack_thread(
-                    f"Rolled back {len(rolled_back_groups)} additional deploy group(s) "
-                    f"({', '.join(f'`{group}`' for group in rolled_back_groups)}), "
+                    f"Rolled back {len(self.rolled_back_groups)} additional deploy group(s) "
+                    f"({', '.join(f'`{group}`' for group in self.rolled_back_groups)}), "
                     "not waiting for them to deploy."
                 )
 
