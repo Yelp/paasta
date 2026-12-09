@@ -26,15 +26,15 @@ from paasta_tools.cli.cmds.deploy_history import get_deploy_history
 from paasta_tools.cli.cmds.deploy_history import print_deploy_history
 from paasta_tools.cli.cmds.mark_for_deployment import can_user_deploy_service
 from paasta_tools.cli.cmds.mark_for_deployment import get_deploy_info
-from paasta_tools.cli.cmds.mark_for_deployment import mark_for_deployment
 from paasta_tools.cli.utils import figure_out_service_name
 from paasta_tools.cli.utils import lazy_choices_completer
 from paasta_tools.cli.utils import list_deploy_groups
 from paasta_tools.cli.utils import validate_full_git_sha
 from paasta_tools.cli.utils import validate_given_deploy_groups
+from paasta_tools.deployment_utils import RollbackStatus
 from paasta_tools.deployment_utils import get_currently_deployed_version
+from paasta_tools.deployment_utils import rollback_deployment
 from paasta_tools.metrics import metrics_lib
-from paasta_tools.remote_git import create_rollback_tag
 from paasta_tools.slack import get_slack_client
 from paasta_tools.utils import DEFAULT_SOA_DIR
 from paasta_tools.utils import DeploymentVersion
@@ -351,13 +351,14 @@ def paasta_rollback(args: argparse.Namespace) -> int:
 
     for deploy_group in deploy_groups:
         rolled_back_from = get_currently_deployed_version(service, deploy_group)
-        returncode |= mark_for_deployment(
+        rollback_status = rollback_deployment(
             git_url=git_url,
             service=service,
             deploy_group=deploy_group,
-            commit=commit,
-            image_version=image_version,
+            version=new_version,
+            from_version=rolled_back_from,
         )
+        returncode |= min(1, rollback_status.value)
 
         # we could also gate this by the return code from m-f-d, but we probably care more about someone wanting to
         # rollback than we care about if the underlying machinery was successfully able to complete the request
@@ -388,15 +389,7 @@ def paasta_rollback(args: argparse.Namespace) -> int:
             _log_audit(
                 action="rollback", action_details=audit_action_details, service=service
             )
-            if (
-                create_rollback_tag(
-                    git_url=git_url,
-                    deploy_group=deploy_group,
-                    bad_sha=rolled_back_from.sha,
-                    image_version=rolled_back_from.image_version,
-                )
-                != 0
-            ):
+            if rollback_status == RollbackStatus.FAILED_TAG:
                 print(
                     PaastaColors.yellow(
                         f"WARNING: Failed to create rollback tag for {rolled_back_from.sha}. "

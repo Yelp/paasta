@@ -22,6 +22,7 @@ from paasta_tools.cli.cmds.rollback import list_previously_deployed_image_versio
 from paasta_tools.cli.cmds.rollback import list_previously_deployed_shas
 from paasta_tools.cli.cmds.rollback import paasta_rollback
 from paasta_tools.cli.cmds.rollback import validate_given_deploy_groups
+from paasta_tools.deployment_utils import RollbackStatus
 from paasta_tools.utils import DeploymentVersion
 from paasta_tools.utils import RollbackTypes
 
@@ -30,25 +31,23 @@ from paasta_tools.utils import RollbackTypes
     "paasta_tools.cli.cmds.rollback.metrics_lib.get_metrics_interface", autospec=True
 )
 @patch("paasta_tools.cli.cmds.rollback.notify_rollback_slack", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.create_rollback_tag", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_currently_deployed_version", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback._log_audit", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.mark_for_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_deploy_history", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_mark_for_deployment_simple_invocation(
     mock_can_user_deploy_service,
     mock_get_deploy_history,
-    mock_mark_for_deployment,
+    mock_rollback_deployment,
     mock_get_git_url,
     mock_figure_out_service_name,
     mock_list_deploy_groups,
     mock_log_audit,
     mock_get_currently_deployed_version,
-    mock_create_rollback_tag,
     mock_notify_rollback_slack,
     mock_get_metrics_interface,
 ):
@@ -75,19 +74,19 @@ def test_paasta_rollback_mark_for_deployment_simple_invocation(
     mock_get_git_url.return_value = "git://git.repo"
     mock_figure_out_service_name.return_value = fake_args.service
     mock_list_deploy_groups.return_value = [fake_args.deploy_groups]
-    mock_mark_for_deployment.return_value = 0
+    mock_rollback_deployment.return_value = RollbackStatus.OK
     mock_get_currently_deployed_version.return_value = DeploymentVersion(
         sha="1234" * 10, image_version=None
     )
 
     assert paasta_rollback(fake_args) == 0
 
-    mock_mark_for_deployment.assert_called_once_with(
+    mock_rollback_deployment.assert_called_once_with(
         git_url=mock_get_git_url.return_value,
         deploy_group=fake_args.deploy_groups,
         service=mock_figure_out_service_name.return_value,
-        commit=fake_args.commit,
-        image_version=None,
+        version=DeploymentVersion(fake_args.commit, None),
+        from_version=mock_get_currently_deployed_version.return_value,
     )
 
     mock_notify_rollback_slack.assert_called_once()
@@ -123,25 +122,23 @@ def test_paasta_rollback_mark_for_deployment_simple_invocation(
     "paasta_tools.cli.cmds.rollback.metrics_lib.get_metrics_interface", autospec=True
 )
 @patch("paasta_tools.cli.cmds.rollback.notify_rollback_slack", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.create_rollback_tag", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_currently_deployed_version", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback._log_audit", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.mark_for_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_deploy_history", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_mark_for_deployment_with_image(
     mock_can_user_deploy_service,
     mock_get_deploy_history,
-    mock_mark_for_deployment,
+    mock_rollback_deployment,
     mock_get_git_url,
     mock_figure_out_service_name,
     mock_list_deploy_groups,
     mock_log_audit,
     mock_get_currently_deployed_version,
-    mock_create_rollback_tag,
     mock_get_metrics_interface,
     mock_notify_rollback_slack,
 ):
@@ -180,7 +177,7 @@ def test_paasta_rollback_mark_for_deployment_with_image(
     mock_get_git_url.return_value = "git://git.repo"
     mock_figure_out_service_name.return_value = fake_args.service
     mock_list_deploy_groups.return_value = [fake_args.deploy_groups]
-    mock_mark_for_deployment.return_value = 0
+    mock_rollback_deployment.return_value = RollbackStatus.OK
     mock_get_currently_deployed_version.return_value = DeploymentVersion(
         sha="1234" * 10, image_version=None
     )
@@ -191,12 +188,12 @@ def test_paasta_rollback_mark_for_deployment_with_image(
 
     assert paasta_rollback(fake_args) == 0
 
-    mock_mark_for_deployment.assert_called_once_with(
+    mock_rollback_deployment.assert_called_once_with(
         git_url=mock_get_git_url.return_value,
         deploy_group=fake_args.deploy_groups,
         service=mock_figure_out_service_name.return_value,
-        commit=fake_args.commit,
-        image_version=fake_args.image_version,
+        version=DeploymentVersion(fake_args.commit, fake_args.image_version),
+        from_version=mock_get_currently_deployed_version.return_value,
     )
 
     # ensure that we logged each deploy group that was rolled back AND that we logged things correctly
@@ -220,25 +217,23 @@ def test_paasta_rollback_mark_for_deployment_with_image(
     "paasta_tools.cli.cmds.rollback.metrics_lib.get_metrics_interface", autospec=True
 )
 @patch("paasta_tools.cli.cmds.rollback.notify_rollback_slack", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.create_rollback_tag", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_currently_deployed_version", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback._log_audit", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.mark_for_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_deploy_history", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_with_force(
     mock_can_user_deploy_service,
     mock_get_deploy_history,
-    mock_mark_for_deployment,
+    mock_rollback_deployment,
     mock_get_git_url,
     mock_figure_out_service_name,
     mock_list_deploy_groups,
     mock_log_audit,
     mock_get_currently_deployed_version,
-    mock_create_rollback_tag,
     mock_get_metrics_interface,
     mock_notify_rollback_slack,
 ):
@@ -274,19 +269,19 @@ def test_paasta_rollback_with_force(
     mock_get_git_url.return_value = "git://git.repo"
     mock_figure_out_service_name.return_value = fake_args.service
     mock_list_deploy_groups.return_value = [fake_args.deploy_groups]
-    mock_mark_for_deployment.return_value = 0
+    mock_rollback_deployment.return_value = RollbackStatus.OK
     mock_get_currently_deployed_version.return_value = DeploymentVersion(
         sha="1234" * 10, image_version=None
     )
 
     assert paasta_rollback(fake_args) == 0
 
-    mock_mark_for_deployment.assert_called_once_with(
+    mock_rollback_deployment.assert_called_once_with(
         git_url=mock_get_git_url.return_value,
         deploy_group=fake_args.deploy_groups,
         service=mock_figure_out_service_name.return_value,
-        commit=fake_args.commit,
-        image_version=None,
+        version=DeploymentVersion(fake_args.commit, None),
+        from_version=mock_get_currently_deployed_version.return_value,
     )
     # ensure that we logged each deploy group that was rolled back AND that we logged things correctly
     mock_log_audit.call_count == len(fake_args.deploy_groups)
@@ -311,13 +306,13 @@ def test_paasta_rollback_with_force(
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.mark_for_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_deploy_history", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_mark_for_deployment_no_deploy_group_arg(
     mock_can_user_deploy_service,
     mock_get_deploy_history,
-    mock_mark_for_deployment,
+    mock_rollback_deployment,
     mock_get_git_url,
     mock_figure_out_service_name,
     mock_list_deploy_groups,
@@ -349,14 +344,14 @@ def test_paasta_rollback_mark_for_deployment_no_deploy_group_arg(
         "fake_deploy_group",
         "fake_cluster.fake_instance",
     ]
-    mock_mark_for_deployment.return_value = 0
+    mock_rollback_deployment.return_value = RollbackStatus.OK
     mock_get_currently_deployed_version.return_value = DeploymentVersion(
         sha="1234" * 10, image_version=None
     )
 
     assert paasta_rollback(fake_args) == 1
 
-    assert mock_mark_for_deployment.call_count == 0
+    assert mock_rollback_deployment.call_count == 0
 
     mock_log_audit.call_count == len(fake_args.deploy_groups)
     for call_args in mock_log_audit.call_args_list:
@@ -381,25 +376,23 @@ def test_paasta_rollback_mark_for_deployment_no_deploy_group_arg(
     "paasta_tools.cli.cmds.rollback.metrics_lib.get_metrics_interface", autospec=True
 )
 @patch("paasta_tools.cli.cmds.rollback.notify_rollback_slack", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.create_rollback_tag", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_currently_deployed_version", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback._log_audit", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.mark_for_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_deploy_history", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_mark_for_deployment_all_deploy_groups_arg(
     mock_can_user_deploy_service,
     mock_get_deploy_history,
-    mock_mark_for_deployment,
+    mock_rollback_deployment,
     mock_get_git_url,
     mock_figure_out_service_name,
     mock_list_deploy_groups,
     mock_log_audit,
     mock_get_currently_deployed_version,
-    mock_create_rollback_tag,
     mock_get_metrics_interface,
     mock_notify_rollback_slack,
 ):
@@ -429,7 +422,7 @@ def test_paasta_rollback_mark_for_deployment_all_deploy_groups_arg(
         "fake_deploy_group",
         "fake_cluster.fake_instance",
     ]
-    mock_mark_for_deployment.return_value = 0
+    mock_rollback_deployment.return_value = RollbackStatus.OK
     mock_get_currently_deployed_version.return_value = DeploymentVersion(
         sha="1234" * 10, image_version=None
     )
@@ -440,21 +433,21 @@ def test_paasta_rollback_mark_for_deployment_all_deploy_groups_arg(
         call(
             git_url=mock_get_git_url.return_value,
             service=mock_figure_out_service_name.return_value,
-            commit=fake_args.commit,
             deploy_group="fake_cluster.fake_instance",
-            image_version=None,
+            version=DeploymentVersion(fake_args.commit, None),
+            from_version=mock_get_currently_deployed_version.return_value,
         ),
         call(
             git_url=mock_get_git_url.return_value,
             service=mock_figure_out_service_name.return_value,
-            commit=fake_args.commit,
             deploy_group="fake_deploy_group",
-            image_version=None,
+            version=DeploymentVersion(fake_args.commit, None),
+            from_version=mock_get_currently_deployed_version.return_value,
         ),
     ]
 
-    assert all([x in expected for x in mock_mark_for_deployment.mock_calls])
-    assert mock_mark_for_deployment.call_count == len(expected)
+    assert all([x in expected for x in mock_rollback_deployment.mock_calls])
+    assert mock_rollback_deployment.call_count == len(expected)
 
     mock_log_audit.call_count == len(fake_args.deploy_groups)
     for call_args in mock_log_audit.call_args_list:
@@ -479,11 +472,11 @@ def test_paasta_rollback_mark_for_deployment_all_deploy_groups_arg(
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.mark_for_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_mark_for_deployment_wrong_deploy_group_args(
     mock_can_user_deploy_service,
-    mock_mark_for_deployment,
+    mock_rollback_deployment,
     mock_get_git_url,
     mock_figure_out_service_name,
     mock_list_deploy_groups,
@@ -498,7 +491,7 @@ def test_paasta_rollback_mark_for_deployment_wrong_deploy_group_args(
     mock_list_deploy_groups.return_value = ["some_other_instance.some_other_cluster"]
 
     assert paasta_rollback(fake_args) == 1
-    assert not mock_mark_for_deployment.called
+    assert not mock_rollback_deployment.called
     assert not mock_log_audit.called
 
 
@@ -506,13 +499,13 @@ def test_paasta_rollback_mark_for_deployment_wrong_deploy_group_args(
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.mark_for_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_deploy_history", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_git_sha_was_not_marked_before(
     mock_can_user_deploy_service,
     mock_get_deploy_history,
-    mock_mark_for_deployment,
+    mock_rollback_deployment,
     mock_get_git_url,
     mock_figure_out_service_name,
     mock_list_deploy_groups,
@@ -548,10 +541,10 @@ def test_paasta_rollback_git_sha_was_not_marked_before(
     mock_get_git_url.return_value = "git://git.repo"
     mock_figure_out_service_name.return_value = fake_args.service
     mock_list_deploy_groups.return_value = [fake_args.deploy_groups]
-    mock_mark_for_deployment.return_value = 0
+    mock_rollback_deployment.return_value = RollbackStatus.OK
 
     assert paasta_rollback(fake_args) == 1
-    assert not mock_mark_for_deployment.called
+    assert not mock_rollback_deployment.called
     assert not mock_log_audit.called
 
 
@@ -559,25 +552,23 @@ def test_paasta_rollback_git_sha_was_not_marked_before(
     "paasta_tools.cli.cmds.rollback.metrics_lib.get_metrics_interface", autospec=True
 )
 @patch("paasta_tools.cli.cmds.rollback.notify_rollback_slack", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.create_rollback_tag", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_currently_deployed_version", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback._log_audit", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.mark_for_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_deploy_history", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_mark_for_deployment_multiple_deploy_group_args(
     mock_can_user_deploy_service,
     mock_get_deploy_history,
-    mock_mark_for_deployment,
+    mock_rollback_deployment,
     mock_get_git_url,
     mock_figure_out_service_name,
     mock_list_deploy_groups,
     mock_log_audit,
     mock_get_currently_deployed_version,
-    mock_create_rollback_tag,
     mock_get_metrics_interface,
     mock_notify_rollback_slack,
 ):
@@ -614,7 +605,7 @@ def test_paasta_rollback_mark_for_deployment_multiple_deploy_group_args(
     mock_get_git_url.return_value = "git://git.repo"
     mock_figure_out_service_name.return_value = fake_args.service
     mock_list_deploy_groups.return_value = fake_deploy_groups
-    mock_mark_for_deployment.return_value = 0
+    mock_rollback_deployment.return_value = RollbackStatus.OK
     mock_get_currently_deployed_version.return_value = DeploymentVersion(
         sha="1234" * 10, image_version=None
     )
@@ -625,15 +616,15 @@ def test_paasta_rollback_mark_for_deployment_multiple_deploy_group_args(
         call(
             git_url=mock_get_git_url.return_value,
             service=mock_figure_out_service_name.return_value,
-            commit=fake_args.commit,
             deploy_group=deploy_group,
-            image_version=None,
+            version=DeploymentVersion(fake_args.commit, None),
+            from_version=mock_get_currently_deployed_version.return_value,
         )
         for deploy_group in fake_deploy_groups
     ]
 
-    mock_mark_for_deployment.assert_has_calls(expected, any_order=True)
-    assert mock_mark_for_deployment.call_count == len(fake_deploy_groups)
+    mock_rollback_deployment.assert_has_calls(expected, any_order=True)
+    assert mock_rollback_deployment.call_count == len(fake_deploy_groups)
 
     mock_log_audit.call_count == len(fake_args.deploy_groups)
     for call_args in mock_log_audit.call_args_list:
@@ -807,117 +798,3 @@ def test_list_previously_deployed_shas_no_deploy_groups():
             force=None,
         )
         assert set(list_previously_deployed_shas(fake_args)) == set()
-
-
-def test_create_rollback_tag_called_after_rollback():
-    fake_args, _ = parse_args(
-        ["rollback", "-s", "fakeservice", "-k", "abcd" * 10, "-l", "fake_deploy_group1"]
-    )
-    old_version = DeploymentVersion(sha="1234" * 10, image_version=None)
-
-    with patch(
-        "paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.get_deploy_history",
-        autospec=True,
-        return_value=(
-            [
-                DeployHistoryEntry(
-                    tstamp="20170403T025512",
-                    deploy_group=fake_args.deploy_groups,
-                    version=DeploymentVersion(sha=fake_args.commit, image_version=None),
-                )
-            ],
-            1,
-        ),
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.mark_for_deployment",
-        autospec=True,
-        return_value=0,
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.get_git_url",
-        autospec=True,
-        return_value="git://git.repo",
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.figure_out_service_name",
-        autospec=True,
-        return_value=fake_args.service,
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.list_deploy_groups",
-        autospec=True,
-        return_value=[fake_args.deploy_groups],
-    ), patch(
-        "paasta_tools.cli.cmds.rollback._log_audit", autospec=True
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.get_currently_deployed_version",
-        autospec=True,
-        return_value=old_version,
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.create_rollback_tag", autospec=True
-    ) as mock_create_rollback_tag, patch(
-        "paasta_tools.cli.cmds.rollback.metrics_lib.get_metrics_interface",
-        autospec=True,
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.notify_rollback_slack", autospec=True
-    ):
-        assert paasta_rollback(fake_args) == 0
-
-        mock_create_rollback_tag.assert_called_once_with(
-            git_url="git://git.repo",
-            deploy_group=fake_args.deploy_groups,
-            bad_sha=old_version.sha,
-            image_version=old_version.image_version,
-        )
-
-
-def test_create_rollback_tag_not_called_when_same_version():
-    commit = "abcd" * 10
-    fake_args, _ = parse_args(
-        ["rollback", "-s", "fakeservice", "-k", commit, "-l", "fake_deploy_group1"]
-    )
-
-    with patch(
-        "paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.get_deploy_history",
-        autospec=True,
-        return_value=(
-            [
-                DeployHistoryEntry(
-                    tstamp="20170403T025512",
-                    deploy_group=fake_args.deploy_groups,
-                    version=DeploymentVersion(sha=commit, image_version=None),
-                )
-            ],
-            1,
-        ),
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.mark_for_deployment",
-        autospec=True,
-        return_value=0,
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.get_git_url",
-        autospec=True,
-        return_value="git://git.repo",
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.figure_out_service_name",
-        autospec=True,
-        return_value=fake_args.service,
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.list_deploy_groups",
-        autospec=True,
-        return_value=[fake_args.deploy_groups],
-    ), patch(
-        "paasta_tools.cli.cmds.rollback._log_audit", autospec=True
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.get_currently_deployed_version",
-        autospec=True,
-        return_value=DeploymentVersion(sha=commit, image_version=None),
-    ), patch(
-        "paasta_tools.cli.cmds.rollback.create_rollback_tag", autospec=True
-    ) as mock_create_rollback_tag, patch(
-        "paasta_tools.cli.cmds.rollback.notify_rollback_slack", autospec=True
-    ):
-        paasta_rollback(fake_args)
-
-        assert not mock_create_rollback_tag.called
