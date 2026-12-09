@@ -3784,7 +3784,7 @@ def get_paasta_tag(cluster: str, instance: str, desired_state: str) -> str:
 
 
 def format_tag(tag: str) -> str:
-    return "refs/tags/%s" % tag
+    return f"refs/tags/{tag}"
 
 
 def get_latest_deployment_tag(

@@ -119,6 +119,10 @@ def step_paasta_stop_when(context):
     )
     context.force_bounce_timestamp = format_timestamp(datetime.utcnow())
     with mock.patch(
+        "paasta_tools.deployment_utils.get_git_url",
+        autospec=True,
+        return_value=context.test_git_repo_dir,
+    ), mock.patch(
         "paasta_tools.cli.cmds.start_stop_restart.utils.get_git_url",
         autospec=True,
         return_value=context.test_git_repo_dir,

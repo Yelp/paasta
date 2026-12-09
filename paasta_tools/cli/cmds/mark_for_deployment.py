@@ -48,7 +48,6 @@ import boto3
 import humanize
 import progressbar
 from botocore.config import Config
-from service_configuration_lib import read_deploy
 from slackclient import SlackClient
 from sticht import state_machine
 from sticht.rollbacks.base import RollbackSlackDeploymentProcess
@@ -66,13 +65,16 @@ from paasta_tools.cli.cmds.status import recent_container_restart
 from paasta_tools.cli.utils import get_jenkins_build_output_url
 from paasta_tools.cli.utils import lazy_choices_completer
 from paasta_tools.cli.utils import list_deploy_groups
-from paasta_tools.cli.utils import trigger_deploys
 from paasta_tools.cli.utils import validate_git_sha
 from paasta_tools.cli.utils import validate_given_deploy_groups
 from paasta_tools.cli.utils import validate_service_name
 from paasta_tools.cli.utils import validate_short_git_sha
+from paasta_tools.deployment_utils import RollbackStatus
 from paasta_tools.deployment_utils import get_currently_deployed_sha
 from paasta_tools.deployment_utils import get_currently_deployed_version
+from paasta_tools.deployment_utils import get_deploy_info
+from paasta_tools.deployment_utils import mark_for_deployment
+from paasta_tools.deployment_utils import rollback_deployment
 from paasta_tools.eks_tools import EksDeploymentConfig
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
 from paasta_tools.long_running_service_tools import LongRunningServiceConfig
@@ -89,9 +91,7 @@ from paasta_tools.utils import SystemPaastaConfig
 from paasta_tools.utils import TimeoutError
 from paasta_tools.utils import _log
 from paasta_tools.utils import _log_audit
-from paasta_tools.utils import format_tag
 from paasta_tools.utils import get_git_url
-from paasta_tools.utils import get_paasta_tag_from_deploy_group
 from paasta_tools.utils import get_rollback_tags_for_sha
 from paasta_tools.utils import get_username
 from paasta_tools.utils import ldap_user_search
@@ -329,55 +329,6 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     list_parser.set_defaults(command=paasta_mark_for_deployment)
 
 
-def mark_for_deployment(
-    git_url: str,
-    deploy_group: str,
-    service: str,
-    commit: str,
-    image_version: Optional[str] = None,
-) -> int:
-    """Mark a docker image for deployment"""
-    tag = get_paasta_tag_from_deploy_group(
-        identifier=deploy_group, desired_state="deploy", image_version=image_version
-    )
-    remote_tag = format_tag(tag)
-    ref_mutator = remote_git.make_force_push_mutate_refs_func(
-        targets=[remote_tag], sha=commit
-    )
-
-    deployment_version = DeploymentVersion(commit, image_version)
-    max_attempts = 3
-    for attempt in range(1, max_attempts + 1):
-        try:
-            remote_git.create_remote_refs(
-                git_url=git_url, ref_mutator=ref_mutator, force=True
-            )
-            if "yelpcorp.com" in git_url:
-                trigger_deploys(service)
-        except Exception as e:
-            logline = f"Failed to mark {deployment_version} for deployment in deploy group {deploy_group}! (attempt \
-                        {attempt}/{max_attempts}, error: {e}) \n Have you pushed your commit?"
-            _log(service=service, line=logline, component="deploy", level="event")
-            time.sleep(5 * attempt)
-        else:
-            logline = f"Marked {deployment_version} for deployment in deploy group {deploy_group}"
-            _log(service=service, line=logline, component="deploy", level="event")
-
-            audit_action_details = {
-                "deploy_group": deploy_group,
-                "commit": commit,
-                "image_version": image_version,
-            }
-            _log_audit(
-                action="mark-for-deployment",
-                action_details=audit_action_details,
-                service=service,
-            )
-
-            return 0
-    return 1
-
-
 def can_user_deploy_service(deploy_info: Dict[str, Any], service: str) -> bool:
     deploy_username = get_username()
 
@@ -556,11 +507,6 @@ def deploy_group_is_set_to_notify(
             # Use the specific notify_type if available else use slack_notify
             return step.get(notify_type, step.get("slack_notify", False))
     return False
-
-
-def get_deploy_info(service: str, soa_dir: str) -> Dict[str, Any]:
-    file_path = os.path.join(soa_dir, service, "deploy.yaml")
-    return read_deploy(file_path)
 
 
 class DeploySlackThreadRecord(TypedDict, total=False):
@@ -1633,26 +1579,19 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.update_slack_status(
             f"Rolling back ({self.deploy_group}) to {self.old_deployment_version}"
         )
-        self.mark_for_deployment_return_code = mark_for_deployment(
+        rollback_status = rollback_deployment(
             git_url=self.git_url,
             deploy_group=self.deploy_group,
             service=self.service,
-            commit=self.old_git_sha,
-            image_version=self.old_image_version,
+            version=DeploymentVersion(self.old_git_sha, self.old_image_version),
+            from_version=DeploymentVersion(self.commit, self.image_version),
         )
+        self.mark_for_deployment_return_code = min(1, rollback_status.value)
 
-        if self.mark_for_deployment_return_code != 0:
+        if rollback_status != rollback_status.OK:
             self.trigger("mfd_failed")
         else:
-            if (
-                remote_git.create_rollback_tag(
-                    git_url=self.git_url,
-                    deploy_group=self.deploy_group,
-                    bad_sha=self.commit,
-                    image_version=self.image_version,
-                )
-                != 0
-            ):
+            if rollback_status == RollbackStatus.FAILED_TAG:
                 self.update_slack_thread(
                     f"WARNING: Failed to create rollback tag for `{self.commit[:8]}`. "
                     "Jenkins will automatically re-deploy this commit in the near future!"
@@ -1665,7 +1604,6 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                     else ""
                 )
             )
-
             self.trigger("mfd_succeeded")
 
     def on_enter_rolling_back(self) -> None:
