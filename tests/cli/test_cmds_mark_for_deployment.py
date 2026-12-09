@@ -2298,7 +2298,7 @@ def test_MarkForDeployProcess_start_rollback_previous_group_failure_only_warns(
 
     assert mock_rollback.call_count == 2
     assert any(
-        "Failed to roll back prior deploy group `prod.canary`" in c.args[0]
+        "Failed to roll back deploy group `prod.canary`" in c.args[0]
         for c in mock_thread.call_args_list
     )
     # the main group's rollback still succeeded
@@ -2319,7 +2319,7 @@ def test_MarkForDeployProcess_start_rollback_main_group_tag_failure_still_rolls_
         "prod.canary",
     ]
     assert any(
-        "Failed to create rollback tag for `bad_comm`." in c.args[0]
+        "Failed to create rollback tag for `bad_comm` on `prod.non_canary`" in c.args[0]
         for c in mock_thread.call_args_list
     )
     mock_trigger.assert_called_once_with("mfd_succeeded")

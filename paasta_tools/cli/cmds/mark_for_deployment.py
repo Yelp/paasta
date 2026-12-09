@@ -875,7 +875,10 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             "paasta.mark_for_deployment"
         ),
     ) -> None:
-        self.additional_rollback_groups: List[str] = additional_rollback_groups or []
+        # our own deploy group is always rolled back, so it never needs rolling back again as a prior group
+        self.additional_rollback_groups: List[str] = [
+            group for group in additional_rollback_groups or [] if group != deploy_group
+        ]
         # prior deploy groups that were rolled back are rolled forward to new version
         self.rolled_back_groups: List[str] = []
         self.service = service
@@ -1654,99 +1657,101 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             from_version=self.deployment_version,
         )
 
+    def report_rollback_status(self, deploy_group: str, status: RollbackStatus) -> bool:
+        """Posts any warnings about rolling back deploy_group; returns whether the mark succeeded."""
+        if status & RollbackStatus.FAILED_MARK:
+            self.update_slack_thread(
+                f"WARNING: Failed to roll back deploy group `{deploy_group}`."
+            )
+            return False
+        if status & RollbackStatus.FAILED_TAG:
+            self.update_slack_thread(
+                f"WARNING: Failed to create rollback tag for `{self.commit[:8]}` on `{deploy_group}`. "
+                "Jenkins will automatically re-deploy this commit in the near future!"
+            )
+        return True
+
+    def prior_group_is_on_bad_version(
+        self, refs: Dict[str, str], prior_group: str
+    ) -> bool:
+        _, current_sha, current_image_version = get_latest_deployment_tag(
+            refs, prior_group
+        )
+        current_version = DeploymentVersion(
+            sha=current_sha, image_version=current_image_version
+        )
+        if current_version == self.deployment_version:
+            return True
+        formatted_version = (
+            current_version.short_sha_repr() if current_sha else "no deployment"
+        )
+        self.update_slack_thread(
+            f"Not rolling back prior deploy group `{prior_group}`: "
+            f"it is on {formatted_version}, "
+            f"not `{self.deployment_version.short_sha_repr()}`."
+        )
+        return False
+
+    def roll_back_prior_deploy_groups(self) -> None:
+        """Rolls back additional_rollback_groups still on the bad version, without waiting for them to deploy."""
+        self.rolled_back_groups = []
+        if not self.additional_rollback_groups:
+            return
+        # only roll back a prior group that is still on the version we're rolling back from: if something else
+        # (e.g., a pipelined deploy) has moved it since, rolling it back would clobber that. We read the deploy
+        # tags from git (like generate_deployments_for_service) rather than deployments.json, which can lag
+        try:
+            refs = remote_git.list_remote_refs(self.git_url)
+        except Exception as e:
+            self.update_slack_thread(
+                f"WARNING: Could not read the deploy tags ({e}), so not rolling back the prior deploy groups."
+            )
+            return
+        for prior_group in self.additional_rollback_groups:
+            if not self.prior_group_is_on_bad_version(refs, prior_group):
+                continue
+            if self.report_rollback_status(
+                prior_group, self.roll_back_deploy_group(prior_group)
+            ):
+                self.rolled_back_groups.append(prior_group)
+                self.update_slack_thread(
+                    f"Marked `{self.old_git_sha[:8]}` for {prior_group}."
+                )
+        if self.rolled_back_groups:
+            self.update_slack_thread(
+                f"Rolled back {len(self.rolled_back_groups)} additional deploy group(s) "
+                f"({', '.join(f'`{group}`' for group in self.rolled_back_groups)}), "
+                "not waiting for them to deploy."
+            )
+
     def on_enter_start_rollback(self) -> None:
         # we're already rolling back, so any other countdowns (e.g., for other failing conditions) are moot - and
         # leaving them running would roll us back *again* if someone then clicked forward. This is quiet since a
         # "Countdown to automatically roll back cancelled" right before we roll back could be interpreted as the
         # rollback itself being canceled
-
         self.cancel_auto_rollback_countdown(quiet=True)
         self.alert_authors_about_rollback()
         self.update_slack_status(
             f"Rolling back ({self.deploy_group}) to {self.old_deployment_version}"
         )
+
         rollback_status = self.roll_back_deploy_group()
         self.mark_for_deployment_return_code = min(1, rollback_status.value)
-
-        if rollback_status & RollbackStatus.FAILED_MARK:
+        if not self.report_rollback_status(self.deploy_group, rollback_status):
             self.trigger("mfd_failed")
-        else:
-            if rollback_status & RollbackStatus.FAILED_TAG:
-                self.update_slack_thread(
-                    f"WARNING: Failed to create rollback tag for `{self.commit[:8]}`. "
-                    "Jenkins will automatically re-deploy this commit in the near future!"
-                )
-            self.update_slack_thread(
-                f"Marked `{self.old_git_sha[:8]}` for {self.deploy_group}."
-                + (
-                    "\n" + self.get_authors()
-                    if self.deploy_group_is_set_to_notify("notify_after_mark")
-                    else ""
-                )
+            return
+
+        self.update_slack_thread(
+            f"Marked `{self.old_git_sha[:8]}` for {self.deploy_group}."
+            + (
+                "\n" + self.get_authors()
+                if self.deploy_group_is_set_to_notify("notify_after_mark")
+                else ""
             )
-
-            self.rolled_back_groups = []
-            prior_groups = [
-                group
-                for group in self.additional_rollback_groups
-                if group != self.deploy_group
-            ]
-            # only roll back a prior group that is still on the version we're rolling back from: if something else
-            # (e.g., a pipelined deploy) has moved it since, rolling it back would clobber that. We read the deploy
-            # tags from git (like generate_deployments_for_service) rather than deployments.json, which can lag
-            refs: Dict[str, str] = {}
-            if prior_groups:
-                try:
-                    refs = remote_git.list_remote_refs(self.git_url)
-                except Exception as e:
-                    self.update_slack_thread(
-                        f"WARNING: Could not read the deploy tags ({e}), so not rolling back the prior deploy groups."
-                    )
-                    prior_groups = []
-            for prior_group in prior_groups:
-                _, current_sha, current_image_version = get_latest_deployment_tag(
-                    refs, prior_group
-                )
-                current_version = DeploymentVersion(
-                    sha=current_sha, image_version=current_image_version
-                )
-                if current_version != self.deployment_version:
-                    formatted_version = (
-                        current_version.short_sha_repr()
-                        if current_sha
-                        else "no deployment"
-                    )
-                    self.update_slack_thread(
-                        f"Not rolling back prior deploy group `{prior_group}`: "
-                        f"it is on {formatted_version}, "
-                        f"not `{self.deployment_version.short_sha_repr()}`."
-                    )
-                    continue
-                prior_status = self.roll_back_deploy_group(prior_group)
-                if prior_status & RollbackStatus.FAILED_MARK:
-                    self.update_slack_thread(
-                        f"WARNING: Failed to roll back prior deploy group `{prior_group}`."
-                    )
-                    continue
-                if prior_status & RollbackStatus.FAILED_TAG:
-                    self.update_slack_thread(
-                        f"WARNING: Failed to create rollback tag for `{self.commit[:8]}` on `{prior_group}`. "
-                        "Jenkins will automatically re-deploy this commit in the near future!"
-                    )
-                self.rolled_back_groups.append(prior_group)
-                self.update_slack_thread(
-                    f"Marked `{self.old_git_sha[:8]}` for {prior_group}."
-                )
-
-            # we only wait for the deploy group that triggered the rollback to finish rolling back
-            if self.rolled_back_groups:
-                self.update_slack_thread(
-                    f"Rolled back {len(self.rolled_back_groups)} additional deploy group(s) "
-                    f"({', '.join(f'`{group}`' for group in self.rolled_back_groups)}), "
-                    "not waiting for them to deploy."
-                )
-
-            self.trigger("mfd_succeeded")
+        )
+        # we only wait for the deploy group that triggered the rollback to finish rolling back
+        self.roll_back_prior_deploy_groups()
+        self.trigger("mfd_succeeded")
 
     def on_enter_rolling_back(self) -> None:
         if self.block:
