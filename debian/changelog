@@ -1,3 +1,11 @@
+paasta-tools (1.66.9) jammy; urgency=medium
+
+  * 1.66.9 tagged with 'make release'
+    Commit: bumping sticht for resolving gc issue (#4444)  Co-authored-
+    by: mbrankin <mbrankin@cm2pxfyy7m.home>
+
+ -- Matthew Brankin <mbrankin@yelp.com>  Wed, 09 Dec 2026 07:45:46 -0800
+
 paasta-tools (1.66.8) jammy; urgency=medium
 
   * 1.66.8 tagged with 'make release'
