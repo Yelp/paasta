@@ -549,6 +549,98 @@
                         "type": "string"
                     }
                 ]
+            },
+            "post": {
+                "responses": {
+                    "200": {
+                        "description": "Information for the triggered deployment",
+                        "schema": {
+                            "$ref": "#/definitions/DeploymentInfo"
+                        }
+                    },
+                    "404": {
+                        "description": "Service not deployed to deploy_group or deployments.json not found"
+                    },
+                    "500": {
+                        "description": "Internal error - likely missing values in deployment configuration"
+                    }
+                },
+                "summary": "Marks image for deployment for a given deploy group",
+                "operationId": "trigger_deployment",
+                "tags": [
+                    "service"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "description": "Service name",
+                        "name": "service",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "in": "path",
+                        "description": "Deploy group name",
+                        "name": "deploy_group",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "in": "body",
+                        "name": "json_body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DeploymentTriggerMsg"
+                        }
+                    }
+                ]
+            }
+        },
+        "/services/{service}/deployments/{deploy_group}/rollback": {
+            "post": {
+                "responses": {
+                    "200": {
+                        "description": "Information for the rollback target deployment",
+                        "schema": {
+                            "$ref": "#/definitions/RollbackStatus"
+                        }
+                    },
+                    "404": {
+                        "description": "Service not deployed to deploy_group or deployments.json not found"
+                    },
+                    "500": {
+                        "description": "Internal error - likely missing values in deployment configuration"
+                    }
+                },
+                "summary": "Rollback deployment for a given deploy group",
+                "operationId": "rollback_deployment",
+                "tags": [
+                    "service"
+                ],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "description": "Service name",
+                        "name": "service",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "in": "path",
+                        "description": "Deploy group name",
+                        "name": "deploy_group",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "in": "body",
+                        "name": "json_body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DeploymentRollbackMsg"
+                        }
+                    }
+                ]
             }
         },
         "/services/{service}/{instance}/state/{desired_state}": {
@@ -1343,6 +1435,65 @@
                 "docker_image",
                 "git_sha",
                 "image_url"
+            ]
+        },
+        "DeploymentTriggerMsg": {
+            "description": "Parameters required to trigger a service deployment",
+            "type": "object",
+            "properties": {
+                "git_sha": {
+                    "type": "string",
+                    "description": "Git SHA of the deployment"
+                },
+                "image_version": {
+                    "type": "string",
+                    "x-nullable": true,
+                    "description": "Additional image version identifier (optional)"
+                }
+            },
+            "required": [
+                "git_sha"
+            ]
+        },
+        "DeploymentRollbackMsg": {
+            "description": "Parameters required to rollback a service deployment",
+            "type": "object",
+            "properties": {
+                "git_sha": {
+                    "type": "string",
+                    "description": "Git SHA of the deployment"
+                },
+                "image_version": {
+                    "type": "string",
+                    "x-nullable": true,
+                    "description": "Additional image version identifier (optional)"
+                },
+                "previous_git_sha": {
+                    "type": "string",
+                    "description": "Git SHA from which the deployment is rolled back"
+                },
+                "previous_image_version": {
+                    "type": "string",
+                    "x-nullable": true,
+                    "description": "Additional image version identifier from which the deployment is rolled back (optional)"
+                }
+            },
+            "required": [
+                "git_sha",
+                "previous_git_sha"
+            ]
+        },
+        "RollbackStatus": {
+            "description": "Outcome of deployment rollback",
+            "type": "object",
+            "properties": {
+                "status": {
+                    "type": "integer",
+                    "description": "Rollback operation status code"
+                }
+            },
+            "required": [
+                "status"
             ]
         },
         "InstanceMeshStatus": {

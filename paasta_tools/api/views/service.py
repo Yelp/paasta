@@ -20,7 +20,14 @@ from pyramid.view import view_config
 
 from paasta_tools.api import settings
 from paasta_tools.api.views.exception import ApiFailure
+from paasta_tools.deployment_utils import mark_for_deployment
+from paasta_tools.deployment_utils import (
+    rollback_deployment as rollback_deployment_impl,
+)
+from paasta_tools.utils import DeploymentVersion
 from paasta_tools.utils import NoDeploymentsAvailable
+from paasta_tools.utils import build_docker_tag
+from paasta_tools.utils import get_git_url
 from paasta_tools.utils import get_service_docker_registry
 from paasta_tools.utils import get_services_for_cluster
 from paasta_tools.utils import list_all_instances_for_service
@@ -75,3 +82,62 @@ def get_deployment_info(request):
 
     except KeyError as e:
         raise ApiFailure(str(e), 500)
+
+
+@view_config(
+    route_name="service.deployments.trigger", request_method="POST", renderer="json"
+)
+def trigger_deployment(request) -> Response:
+    """Mark image for deployment in deploy group"""
+    # TODO: remove once proper auth in place
+    raise ApiFailure("API not yet available", 403)
+
+    service = request.swagger_data["service"]
+    deploy_group = request.swagger_data["deploy_group"]
+    git_sha = request.swagger_data["json_body"]["git_sha"]
+    image_version = request.swagger_data["json_body"].get("image_version", None)
+    returncode = mark_for_deployment(
+        git_url=get_git_url(service, settings.soa_dir),
+        service=service,
+        deploy_group=deploy_group,
+        commit=git_sha,
+        image_version=image_version,
+    )
+    if returncode != 0:
+        raise ApiFailure(f"Could not mark {git_sha} for deployment for {service}", 500)
+    image_url = build_docker_tag(service, git_sha, image_version)
+    response_body = {
+        "git_sha": git_sha,
+        "image_version": image_version,
+        "docker_image": image_url.split("/", 1)[-1],
+        "image_url": image_url,
+    }
+    return Response(json_body=response_body, status_code=200)
+
+
+@view_config(
+    route_name="service.deployments.rollback", request_method="POST", renderer="json"
+)
+def rollback_deployment(request) -> Response:
+    """Rollback service image in deploy group"""
+    # TODO: remove once proper auth in place
+    raise ApiFailure("API not yet available", 403)
+
+    service = request.swagger_data["service"]
+    deploy_group = request.swagger_data["deploy_group"]
+    deploy_version = DeploymentVersion(
+        request.swagger_data["json_body"]["git_sha"],
+        request.swagger_data["json_body"].get("image_version", None),
+    )
+    from_deploy_version = DeploymentVersion(
+        request.swagger_data["json_body"]["previous_git_sha"],
+        request.swagger_data["json_body"].get("previous_image_version", None),
+    )
+    rollback_status = rollback_deployment_impl(
+        git_url=get_git_url(service, settings.soa_dir),
+        service=service,
+        deploy_group=deploy_group,
+        version=deploy_version,
+        from_version=from_deploy_version,
+    )
+    return Response(json_body={"status": rollback_status.value}, status_code=200)
