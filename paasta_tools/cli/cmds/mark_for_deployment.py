@@ -919,6 +919,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.deployment_version = DeploymentVersion(commit, image_version)
         self.old_deployment_version = DeploymentVersion(old_git_sha, old_image_version)
         self.git_url = git_url
+        # NOTE: marking the version that is already deployed also skips the preexisting alert gate. We may want to revisit this later.
         rollback_is_possible = (
             old_git_sha is not None
             and self.deployment_version != self.old_deployment_version
@@ -1529,6 +1530,9 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
 
     def preexisting_alert_gate_release_state(self) -> str:
         return "start_deploy"
+
+    def preexisting_alert_gate_timeout_state(self) -> str:
+        return "deploy_cancelled"
 
     def crashloop_rollbacks_enabled(self) -> bool:
         """Whether crashloop-based auto-rollbacks are enabled.
