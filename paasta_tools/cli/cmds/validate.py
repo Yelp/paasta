@@ -625,6 +625,7 @@ def get_upcoming_runs(config: TronJobConfig, cron_expression: str) -> List[datet
     next_cron_runs = list_upcoming_runs(
         cron_schedule=cron_expression,
         starting_from=pytz.timezone(config_tz).localize(datetime.today()),
+        hash_id=f"{config.get_service()}.{config.get_name()}",
     )
     return next_cron_runs
 
@@ -1139,9 +1140,12 @@ def validate_single_replica_instances(service_path: str) -> bool:
 
 
 def list_upcoming_runs(
-    cron_schedule: str, starting_from: datetime, num_runs: int = 5
+    cron_schedule: str,
+    starting_from: datetime,
+    num_runs: int = 5,
+    hash_id: Optional[str] = None,
 ) -> List[datetime]:
-    iter = croniter(cron_schedule, starting_from)
+    iter = croniter(cron_schedule, starting_from, hash_id=hash_id)
     return [iter.get_next(datetime) for _ in range(num_runs)]
 
 

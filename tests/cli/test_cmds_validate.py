@@ -38,6 +38,7 @@ from paasta_tools.cli.cmds.validate import check_service_path
 from paasta_tools.cli.cmds.validate import get_config_file_dict
 from paasta_tools.cli.cmds.validate import get_schema_validator
 from paasta_tools.cli.cmds.validate import get_service_path
+from paasta_tools.cli.cmds.validate import get_upcoming_runs
 from paasta_tools.cli.cmds.validate import instance_registration_lookup
 from paasta_tools.cli.cmds.validate import is_canary
 from paasta_tools.cli.cmds.validate import list_upcoming_runs
@@ -1778,6 +1779,30 @@ fake_instance1:
 )
 def test_list_upcoming_runs(schedule, starting_from, num_runs, expected):
     assert list_upcoming_runs(schedule, starting_from, num_runs) == expected
+
+
+def test_list_upcoming_runs_with_hashed_schedule():
+    assert list_upcoming_runs(
+        "H/15 * * * *",
+        datetime.datetime(2020, 1, 1),
+        num_runs=2,
+        hash_id="hello",
+    ) == [
+        datetime.datetime(2020, 1, 1, 0, 10),
+        datetime.datetime(2020, 1, 1, 0, 25),
+    ]
+
+
+@patch("paasta_tools.cli.cmds.validate.list_upcoming_runs", autospec=True)
+def test_get_upcoming_runs_uses_fully_qualified_job_name(mock_list_upcoming_runs):
+    config = mock.Mock()
+    config.get_time_zone.return_value = "UTC"
+    config.get_service.return_value = "my_service"
+    config.get_name.return_value = "my_job"
+
+    get_upcoming_runs(config, "H H * * *")
+
+    assert mock_list_upcoming_runs.call_args.kwargs["hash_id"] == "my_service.my_job"
 
 
 @pytest.mark.parametrize(
