@@ -1255,6 +1255,27 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                 "dest": None,  # this makes it an "internal transition", effectively a noop.
                 "trigger": "rollback_slo_failure",
             }
+            if self.preexisting_alert_gate_enabled():
+                # SLOs work as usual while we wait at the gate: if their countdown expires before the alerts clear (or
+                # someone clicks proceed), we stop waiting and roll back. Nothing from this deploy has been marked yet,
+                # but rolling back still re-marks the old version and tags the new commit as rolled back.
+                yield {
+                    "source": AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE,
+                    "dest": "start_rollback",
+                    "trigger": "rollback_slo_failure",
+                    "conditions": [self.auto_rollbacks_enabled],
+                    "before": self.log_slo_rollback_from_alert_gate,
+                }
+                # Proceed means a human wants this deployed, so (like forward_button_clicked) it cancels pending
+                # rollback countdowns. This must be listed before sticht's own proceed transition: the first
+                # matching transition wins.
+                yield {
+                    "source": AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE,
+                    "dest": "start_deploy",
+                    "trigger": "proceed_button_clicked",
+                    "before": self.on_forward_button_clicked,
+                    "after": self._on_preexisting_alert_gate_released,
+                }
             yield {
                 "source": self.rollforward_states,
                 "dest": "start_rollback",
@@ -1348,7 +1369,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             "dest": None,
             "trigger": "slos_started_failing",
             "conditions": [self.auto_rollbacks_enabled],
-            "unless": [self.already_rolling_back, self.waiting_at_alert_gate],
+            "unless": [self.already_rolling_back],
             "before": functools.partial(
                 self.start_auto_rollback_countdown,
                 "rollback_slo_failure",
@@ -1948,6 +1969,11 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             RollbackTypes.AUTOMATIC_SLO_ROLLBACK
         )
         self._log_rollback(rollback_details)
+
+    def log_slo_rollback_from_alert_gate(self) -> None:
+        # before (not after) the state change, so the gate's cancel-the-deploy timer is stopped before we leave the gate
+        self._on_preexisting_alert_gate_released()
+        self.log_slo_rollback()
 
     def log_alertmanager_rollback(self) -> None:
         self.rollback_type = RollbackTypes.AUTOMATIC_ALERTMANAGER_ROLLBACK

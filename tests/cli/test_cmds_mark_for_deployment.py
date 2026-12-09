@@ -2182,7 +2182,7 @@ def mock_do_wait_for_deployment():
 
 
 def make_mfdp_for_alert_gate(
-    block=True, alertmanager_rollback=True, preexisting_alerts=True
+    block=True, alertmanager_rollback=True, preexisting_alerts=True, auto_rollback=False
 ):
     mfdp = WrappedMarkForDeploymentProcess(
         service="service",
@@ -2195,7 +2195,7 @@ def make_mfdp_for_alert_gate(
         commit="commit",
         old_git_sha="old_git_sha",
         git_url="git_url",
-        auto_rollback=False,
+        auto_rollback=auto_rollback,
         block=block,
         soa_dir="soa_dir",
         timeout=3600,
@@ -2304,6 +2304,117 @@ def test_new_alert_at_alert_gate_does_not_start_a_rollback_countdown(
 
     assert mfdp.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
     assert not mfdp.is_auto_rollback_countdown_running()
+
+
+@fixture
+def mock_rollback_deployment():
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment",
+        autospec=True,
+        return_value=RollbackStatus.OK,
+    ) as rollback_deployment:
+        yield rollback_deployment
+
+
+@fixture
+def mock_log_audit():
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment._log_audit", autospec=True
+    ) as log_audit:
+        yield log_audit
+
+
+@fixture
+def mock_log():
+    with patch("paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True) as log:
+        yield log
+
+
+def make_mfdp_waiting_at_gate_with_failing_slo():
+    mfdp = make_mfdp_for_alert_gate(auto_rollback=True)
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+    assert mfdp.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
+    mfdp.slo_watchers = [MagicMock(spec=SLOWatcher, failing=True, label="some_slo")]
+    return mfdp
+
+
+def test_slo_failing_at_alert_gate_starts_a_rollback_countdown(
+    mock_periodically_update_slack, mock_get_instance_configs
+):
+    mfdp = make_mfdp_waiting_at_gate_with_failing_slo()
+
+    mfdp.trigger("slos_started_failing")
+
+    assert mfdp.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
+    assert mfdp.is_timer_running("rollback_slo_failure")
+
+
+def test_slo_countdown_expiring_at_alert_gate_rolls_back(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_mark_for_deployment,
+    mock_do_wait_for_deployment,
+    mock_rollback_deployment,
+    mock_log_audit,
+    mock_log,
+):
+    mfdp = make_mfdp_waiting_at_gate_with_failing_slo()
+    mfdp.trigger("slos_started_failing")
+
+    mfdp.trigger("rollback_slo_failure")
+
+    assert mfdp.state_history[-2:] == ["start_rollback", "rolling_back"]
+    assert mfdp.state == "rolling_back"
+    mock_rollback_deployment.assert_called_once()
+    # we left the gate without deploying, so its cancel-the-deploy timer must not stay behind
+    assert not mfdp.is_timer_running("preexisting_alert_gate_timed_out")
+    mock_mark_for_deployment.assert_not_called()
+
+
+def test_slo_rollback_at_alert_gate_needs_auto_rollbacks_enabled(
+    mock_periodically_update_slack, mock_get_instance_configs, mock_rollback_deployment
+):
+    mfdp = make_mfdp_waiting_at_gate_with_failing_slo()
+    mfdp.trigger("slos_started_failing")
+    mfdp.trigger("disable_auto_rollbacks_button_clicked")
+
+    mfdp.trigger("rollback_slo_failure")
+
+    assert mfdp.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
+    mock_rollback_deployment.assert_not_called()
+
+
+def test_proceed_at_alert_gate_cancels_the_slo_countdown(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_mark_for_deployment,
+    mock_do_wait_for_deployment,
+    mock_rollback_deployment,
+):
+    mfdp = make_mfdp_waiting_at_gate_with_failing_slo()
+    mfdp.trigger("slos_started_failing")
+
+    mfdp.trigger("proceed_button_clicked")
+
+    assert mfdp.state == "deploying"
+    assert not mfdp.is_timer_running("rollback_slo_failure")
+    assert not mfdp.is_timer_running("preexisting_alert_gate_timed_out")
+    mock_rollback_deployment.assert_not_called()
+
+
+def test_alerts_clearing_at_alert_gate_keeps_the_slo_countdown_running(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_mark_for_deployment,
+    mock_do_wait_for_deployment,
+):
+    mfdp = make_mfdp_waiting_at_gate_with_failing_slo()
+    mfdp.trigger("slos_started_failing")
+
+    mfdp.preexisting_alerts_cleared_callback()
+
+    assert mfdp.state == "deploying"
+    assert mfdp.is_timer_running("rollback_slo_failure")
 
 
 def test_get_button_text_proceed(
