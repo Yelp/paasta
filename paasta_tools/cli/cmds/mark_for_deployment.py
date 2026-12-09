@@ -1471,8 +1471,13 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
     def preexisting_alert_gate_enabled(self) -> bool:
         """Whether to wait for pre-existing alerts before deploying.
 
-        Without --wait-for-deployment nobody is watching to click proceed, so we deploy as before."""
-        return self.block and self.alertmanager_rollback_enabled
+        Without --wait-for-deployment nobody is watching to click proceed, so we deploy as before. Dry-run only logs
+        what AlertManager would have done, so it never changes the deploy flow either."""
+        return (
+            self.block
+            and self.alertmanager_rollback_enabled
+            and not self.alertmanager_rollback_dry_run
+        )
 
     def preexisting_alert_gate_release_state(self) -> str:
         return "start_deploy"
