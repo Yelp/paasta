@@ -1136,12 +1136,20 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             self.rolled_back_groups = []
             return
         for prior_group in self.rolled_back_groups:
-            _, current_sha, _ = get_latest_deployment_tag(refs, prior_group)
-            if current_sha != self.old_git_sha:
-                formatted_version = current_sha[:8] if current_sha else "no deployment"
+            _, current_sha, current_image_version = get_latest_deployment_tag(
+                refs, prior_group
+            )
+            current_version = DeploymentVersion(
+                sha=current_sha, image_version=current_image_version
+            )
+            if current_version != self.old_deployment_version:
+                formatted_version = (
+                    current_version.short_sha_repr() if current_sha else "no deployment"
+                )
                 self.update_slack_thread(
                     f"Not rolling forward prior deploy group `{prior_group}`: "
-                    f"it is on {formatted_version}, not `{self.old_git_sha[:8]}`."
+                    f"it is on {formatted_version}, "
+                    f"not `{self.old_deployment_version.short_sha_repr()}`."
                 )
                 continue
             return_code = mark_for_deployment(
@@ -1660,10 +1668,10 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         rollback_status = self.roll_back_deploy_group()
         self.mark_for_deployment_return_code = min(1, rollback_status.value)
 
-        if rollback_status != rollback_status.OK:
+        if rollback_status & RollbackStatus.FAILED_MARK:
             self.trigger("mfd_failed")
         else:
-            if rollback_status == RollbackStatus.FAILED_TAG:
+            if rollback_status & RollbackStatus.FAILED_TAG:
                 self.update_slack_thread(
                     f"WARNING: Failed to create rollback tag for `{self.commit[:8]}`. "
                     "Jenkins will automatically re-deploy this commit in the near future!"
@@ -1696,14 +1704,22 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                     )
                     prior_groups = []
             for prior_group in prior_groups:
-                _, current_sha, _ = get_latest_deployment_tag(refs, prior_group)
-                if current_sha != self.commit:
+                _, current_sha, current_image_version = get_latest_deployment_tag(
+                    refs, prior_group
+                )
+                current_version = DeploymentVersion(
+                    sha=current_sha, image_version=current_image_version
+                )
+                if current_version != self.deployment_version:
                     formatted_version = (
-                        current_sha[:8] if current_sha else "no deployment"
+                        current_version.short_sha_repr()
+                        if current_sha
+                        else "no deployment"
                     )
                     self.update_slack_thread(
                         f"Not rolling back prior deploy group `{prior_group}`: "
-                        f"it is on {formatted_version}, not `{self.commit[:8]}`."
+                        f"it is on {formatted_version}, "
+                        f"not `{self.deployment_version.short_sha_repr()}`."
                     )
                     continue
                 prior_status = self.roll_back_deploy_group(prior_group)
