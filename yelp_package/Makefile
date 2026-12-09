@@ -13,7 +13,7 @@
 # limitations under the License.
 
 # Edit this release and run "make release"
-RELEASE=1.66.7
+RELEASE=1.66.8
 
 SHELL=/bin/bash
 

@@ -33,6 +33,7 @@ from sticht.rollbacks.sources.alertmanager import AlertManagerWatcher
 
 from paasta_tools import utils
 from paasta_tools.cli.cmds import mark_for_deployment
+from paasta_tools.deployment_utils import RollbackStatus
 from paasta_tools.long_running_service_tools import LongRunningServiceConfig
 from paasta_tools.paastaapi.models import KubernetesPodV2
 from paasta_tools.utils import DeploymentVersion
@@ -139,55 +140,6 @@ def mock_periodically_update_slack():
         yield periodically_update_slack
 
 
-@patch("paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True)
-@patch("paasta_tools.cli.cmds.mark_for_deployment._log_audit", autospec=True)
-@patch("paasta_tools.remote_git.create_remote_refs", autospec=True)
-def test_mark_for_deployment_happy(mock_create_remote_refs, mock__log_audit, mock__log):
-    config_mock = mock.Mock()
-    config_mock.get_default_push_groups.return_value = None
-    mock_load_system_paasta_config.return_value = config_mock
-    actual = mark_for_deployment.mark_for_deployment(
-        git_url="fake_git_url",
-        deploy_group="fake_deploy_group",
-        service="fake_service",
-        commit="fake_commit",
-        image_version="extrastuff",
-    )
-    assert actual == 0
-    mock_create_remote_refs.assert_called_once_with(
-        git_url="fake_git_url", ref_mutator=ANY, force=True
-    )
-    mock__log_audit.assert_called_once_with(
-        action="mark-for-deployment",
-        action_details={
-            "deploy_group": "fake_deploy_group",
-            "commit": "fake_commit",
-            "image_version": "extrastuff",
-        },
-        service="fake_service",
-    )
-
-
-@patch("paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True)
-@patch("paasta_tools.cli.cmds.mark_for_deployment._log_audit", autospec=True)
-@patch("paasta_tools.remote_git.create_remote_refs", autospec=True)
-def test_mark_for_deployment_sad(mock_create_remote_refs, mock__log_audit, mock__log):
-    config_mock = mock.Mock()
-    config_mock.get_default_push_groups.return_value = None
-    mock_load_system_paasta_config.return_value = config_mock
-    mock_create_remote_refs.side_effect = Exception("something bad")
-    with patch("time.sleep", autospec=True):
-        actual = mark_for_deployment.mark_for_deployment(
-            git_url="fake_git_url",
-            deploy_group="fake_deploy_group",
-            service="fake_service",
-            commit="fake_commit",
-        )
-    assert actual == 1
-    assert mock_create_remote_refs.call_count == 3
-    assert not mock__log_audit.called
-
-
 @patch("paasta_tools.cli.cmds.mark_for_deployment.validate_service_name", autospec=True)
 @patch(
     "paasta_tools.cli.cmds.mark_for_deployment.is_docker_image_already_in_registry",
@@ -231,6 +183,7 @@ def test_paasta_mark_for_deployment_when_verify_image_fails(
 @patch("paasta_tools.cli.cmds.mark_for_deployment._log_audit", autospec=True)
 @patch("paasta_tools.cli.cmds.mark_for_deployment.get_slack_client", autospec=True)
 @patch("paasta_tools.cli.cmds.mark_for_deployment.validate_service_name", autospec=True)
+@patch("paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment", autospec=True)
 @patch("paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment", autospec=True)
 @patch(
     "paasta_tools.cli.cmds.mark_for_deployment.MarkForDeploymentProcess.do_wait_for_deployment",
@@ -252,6 +205,7 @@ def test_paasta_mark_for_deployment_with_good_rollback(
     mock_get_currently_deployed_version,
     mock_do_wait_for_deployment,
     mock_mark_for_deployment,
+    mock_rollback_deployment,
     mock_validate_service_name,
     mock_get_slack_client,
     mock__log_audit,
@@ -276,6 +230,7 @@ def test_paasta_mark_for_deployment_with_good_rollback(
     mock_load_system_paasta_config.return_value = config_mock
     mock_get_instance_configs.return_value = {"fake_cluster": [], "fake_cluster2": []}
     mock_mark_for_deployment.return_value = 0
+    mock_rollback_deployment.return_value = RollbackStatus.OK
 
     def do_wait_for_deployment_side_effect(
         self, target_commit, target_image_version, rollback_type=None
@@ -293,9 +248,8 @@ def test_paasta_mark_for_deployment_with_good_rollback(
     def on_enter_rolled_back_side_effect(self):
         self.trigger("abandon_button_clicked")
 
-    mock_get_currently_deployed_version.return_value = DeploymentVersion(
-        "old-sha", None
-    )
+    rollback_version = DeploymentVersion("old-sha", None)
+    mock_get_currently_deployed_version.return_value = rollback_version
     with patch(
         "paasta_tools.cli.cmds.mark_for_deployment.MarkForDeploymentProcess.on_enter_rolled_back",
         autospec=True,
@@ -304,21 +258,22 @@ def test_paasta_mark_for_deployment_with_good_rollback(
     ):
         assert mark_for_deployment.paasta_mark_for_deployment(FakeArgsRollback) == 1
 
-    mock_mark_for_deployment.assert_any_call(
+    mock_mark_for_deployment.assert_called_once_with(
         service="test_service",
         deploy_group="test_deploy_group",
         commit="d670460b4b4aece5915caf5c68d12f560a9fe3e4",
         git_url="git://false.repo/services/test_services",
         image_version="extrastuff",
     )
-    mock_mark_for_deployment.assert_any_call(
+    mock_rollback_deployment.assert_called_once_with(
         service="test_service",
         deploy_group="test_deploy_group",
-        commit="old-sha",
         git_url="git://false.repo/services/test_services",
-        image_version=None,
+        version=rollback_version,
+        from_version=DeploymentVersion(
+            "d670460b4b4aece5915caf5c68d12f560a9fe3e4", "extrastuff"
+        ),
     )
-    assert mock_mark_for_deployment.call_count == 2
 
     mock_do_wait_for_deployment.assert_any_call(
         mock.ANY, "d670460b4b4aece5915caf5c68d12f560a9fe3e4", "extrastuff"
@@ -377,51 +332,6 @@ def test_paasta_mark_for_deployment_with_good_rollback(
         exp_call = call(name="rollback", dimensions=dims)
         expected_calls.append(exp_call)
     mock_emit_event.assert_has_calls(expected_calls, any_order=True)
-
-
-@patch("paasta_tools.cli.cmds.mark_for_deployment._log_audit", autospec=True)
-@patch("paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True)
-@patch("paasta_tools.remote_git.create_remote_refs", autospec=True)
-@patch("paasta_tools.cli.cmds.mark_for_deployment.trigger_deploys", autospec=True)
-def test_mark_for_deployment_yelpy_repo(
-    mock_trigger_deploys,
-    mock_create_remote_refs,
-    mock__log,
-    mock__log_audit,
-):
-    config_mock = mock.Mock()
-    config_mock.get_default_push_groups.return_value = None
-    mock_load_system_paasta_config.return_value = config_mock
-    mark_for_deployment.mark_for_deployment(
-        git_url="git://false.repo.yelpcorp.com/services/test_services",
-        deploy_group="fake_deploy_group",
-        service="fake_service",
-        commit="fake_commit",
-    )
-    mock_trigger_deploys.assert_called_once_with(service="fake_service")
-
-
-@patch("paasta_tools.cli.cmds.mark_for_deployment._log_audit", autospec=True)
-@patch("paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True)
-@patch("paasta_tools.remote_git.create_remote_refs", autospec=True)
-@patch("paasta_tools.cli.cmds.mark_for_deployment.trigger_deploys", autospec=True)
-def test_mark_for_deployment_nonyelpy_repo(
-    mock_trigger_deploys,
-    mock_create_remote_refs,
-    mock__log,
-    mock__log_audit,
-):
-    config_mock = mock.Mock()
-    config_mock.get_default_push_groups.return_value = None
-    mock_load_system_paasta_config.return_value = config_mock
-
-    mark_for_deployment.mark_for_deployment(
-        git_url="git://false.repo/services/test_services",
-        deploy_group="fake_deploy_group",
-        service="fake_service",
-        commit="fake_commit",
-    )
-    assert not mock_trigger_deploys.called
 
 
 @patch(
@@ -1119,6 +1029,10 @@ def test_MarkForDeployProcess_crashloop_triggers_rollback(
         autospec=True,
         return_value=0,
     ), patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment",
+        autospec=True,
+        return_value=RollbackStatus.OK,
+    ), patch(
         "paasta_tools.cli.cmds.mark_for_deployment.MarkForDeploymentProcess.do_wait_for_deployment",
         autospec=True,
         # this is slighlty funky, but this is a little easier than really going through do_wait_for_deployment()
@@ -1524,6 +1438,10 @@ def test_MarkForDeployProcess_alertmanager_alert_triggers_rollback(
         "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
         autospec=True,
         return_value=0,
+    ), patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment",
+        autospec=True,
+        return_value=RollbackStatus.OK,
     ), patch(
         "paasta_tools.cli.cmds.mark_for_deployment.MarkForDeploymentProcess.do_wait_for_deployment",
         autospec=True,
