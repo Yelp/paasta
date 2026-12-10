@@ -170,12 +170,23 @@ def make_app(global_config=None):
         "service.instance.tasks.task",
         "/v1/services/{service}/{instance}/tasks/{task_id}",
     )
+    config.add_route("services", "/v1/services")
     config.add_route("service.list", "/v1/services/{service}")
     config.add_route(
         "service.deployments",
         "/v1/services/{service}/deployments/{deploy_group}",
+        request_method="GET",
     )
-    config.add_route("services", "/v1/services")
+    config.add_route(
+        "service.deployments.trigger",
+        "/v1/services/{service}/deployments/{deploy_group}",
+        request_method="POST",
+    )
+    config.add_route(
+        "service.deployments.rollback",
+        "/v1/services/{service}/deployments/{deploy_group}/rollback",
+        request_method="POST",
+    )
     config.add_route(
         "service.autoscaler.get",
         "/v1/services/{service}/{instance}/autoscaler",

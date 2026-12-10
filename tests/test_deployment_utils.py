@@ -219,6 +219,7 @@ def test_issue_state_change_for_service(
     fake_path = "somepath"
     get_git_url.return_value = fake_git_url
     mock_git_client = mock.Mock()
+    mock_git_client.send_pack.return_value = mock.Mock(ref_status={})
     get_transport_and_path.return_value = (mock_git_client, fake_path)
     deployment_utils.issue_state_change_for_service(
         KubernetesDeploymentConfig(
@@ -232,7 +233,9 @@ def test_issue_state_change_for_service(
         "stop",
     )
     get_transport_and_path.assert_called_once_with(fake_git_url)
-    mock_git_client.send_pack.assert_called_once_with(fake_path, mock.ANY, mock.ANY)
+    mock_git_client.send_pack.assert_called_once_with(
+        fake_path.encode(), mock.ANY, mock.ANY
+    )
     assert mock_log_event.call_count == 1
     mock_trigger_deploys.assert_called_once_with("fake_service")
 
@@ -250,14 +253,14 @@ def test_make_mutate_refs_func():
         desired_state="stop",
     )
     old_refs = {
-        "refs/tags/paasta-a-20160308T053933-deploy": "hash_for_a",
-        "refs/tags/paasta-b-20160308T053933-deploy": "hash_for_b",
-        "refs/tags/paasta-c-20160308T053933-deploy": "hash_for_c",
-        "refs/tags/paasta-d-20160308T053933-deploy": "hash_for_d",
+        b"refs/tags/paasta-a-20160308T053933-deploy": b"hash_for_a",
+        b"refs/tags/paasta-b-20160308T053933-deploy": b"hash_for_b",
+        b"refs/tags/paasta-c-20160308T053933-deploy": b"hash_for_c",
+        b"refs/tags/paasta-d-20160308T053933-deploy": b"hash_for_d",
     }
     expected = dict(old_refs)
     expected.update(
-        {"refs/tags/paasta-fake_cluster.fake_instance-FORCEBOUNCE-stop": "hash_for_a"}
+        {b"refs/tags/paasta-fake_cluster.fake_instance-FORCEBOUNCE-stop": b"hash_for_a"}
     )
     actual = mutate_refs(old_refs)
     assert actual == expected
