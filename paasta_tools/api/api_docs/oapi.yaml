@@ -45,6 +45,49 @@ components:
       - git_sha
       - image_url
       type: object
+    DeploymentTriggerMsg:
+      description: Parameters required to trigger a service deployment
+      properties:
+        git_sha:
+          description: Git SHA of the deployment
+          type: string
+        image_version:
+          description: Additional image version identifier (optional)
+          type: string
+          nullable: true
+      required:
+      - git_sha
+      type: object
+    DeploymentRollbackMsg:
+      description: Parameters required to rollback a service deployment
+      properties:
+        git_sha:
+          description: Git SHA of the deployment
+          type: string
+        image_version:
+          description: Additional image version identifier (optional)
+          type: string
+          nullable: true
+        previous_git_sha:
+          description: Git SHA from which the deployment is rolled back
+          type: string
+        previous_image_version:
+          description: Additional image version identifier from which the deployment is rolled back (optional)
+          type: string
+          nullable: true
+      required:
+      - git_sha
+      - previous_git_sha
+      type: object
+    RollbackStatus:
+      description: Outcome of deployment rollback
+      properties:
+        status:
+          description: Rollback operation status code
+          type: integer
+      required:
+      - status
+      type: object
     AdhocLaunchHistory:
       description: A single run
       properties:
@@ -1722,6 +1765,77 @@ paths:
         "500":
           description: Internal error - likely missing values in deployment configuration
       summary: Get deployment information for service and deploy_group
+      tags:
+      - service
+    post:
+      operationId: trigger_deployment
+      parameters:
+      - description: Service name
+        in: path
+        name: service
+        required: true
+        schema:
+          type: string
+      - description: Deploy group name
+        in: path
+        name: deploy_group
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeploymentTriggerMsg'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeploymentInfo'
+          description: Information for the triggered deployment
+        "404":
+          description: Service not deployed to deploy_group or deployments.json not found
+        "500":
+          description: Internal error - likely missing values in deployment configuration
+      summary: Marks image for deployment for a given deploy group
+      tags:
+      - service
+  /services/{service}/deployments/{deploy_group}/rollback:
+    post:
+      operationId: rollback_deployment
+      parameters:
+      - description: Service name
+        in: path
+        name: service
+        required: true
+        schema:
+          type: string
+      - description: Deploy group name
+        in: path
+        name: deploy_group
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeploymentRollbackMsg'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RollbackStatus'
+          description: Information for the rollback target deployment
+        "404":
+          description: Service not deployed to deploy_group or deployments.json not found
+        "500":
+          description: Internal error - likely missing values in deployment configuration
+      summary: Rollback deployment for a given deploy group
       tags:
       - service
   /services/{service}/{instance}/autoscaler:

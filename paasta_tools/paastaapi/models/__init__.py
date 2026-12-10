@@ -17,6 +17,8 @@ from paasta_tools.paastaapi.model.autoscaling_override import AutoscalingOverrid
 from paasta_tools.paastaapi.model.deploy_queue import DeployQueue
 from paasta_tools.paastaapi.model.deploy_queue_service_instance import DeployQueueServiceInstance
 from paasta_tools.paastaapi.model.deployment_info import DeploymentInfo
+from paasta_tools.paastaapi.model.deployment_rollback_msg import DeploymentRollbackMsg
+from paasta_tools.paastaapi.model.deployment_trigger_msg import DeploymentTriggerMsg
 from paasta_tools.paastaapi.model.envoy_backend import EnvoyBackend
 from paasta_tools.paastaapi.model.envoy_location import EnvoyLocation
 from paasta_tools.paastaapi.model.envoy_status import EnvoyStatus
@@ -63,6 +65,7 @@ from paasta_tools.paastaapi.model.remote_run_token import RemoteRunToken
 from paasta_tools.paastaapi.model.resource import Resource
 from paasta_tools.paastaapi.model.resource_item import ResourceItem
 from paasta_tools.paastaapi.model.resource_value import ResourceValue
+from paasta_tools.paastaapi.model.rollback_status import RollbackStatus
 from paasta_tools.paastaapi.model.smartstack_backend import SmartstackBackend
 from paasta_tools.paastaapi.model.smartstack_location import SmartstackLocation
 from paasta_tools.paastaapi.model.smartstack_status import SmartstackStatus
