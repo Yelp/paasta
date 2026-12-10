@@ -1714,14 +1714,11 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                 prior_group, self.roll_back_deploy_group(prior_group)
             ):
                 self.rolled_back_groups.append(prior_group)
-                self.update_slack_thread(
-                    f"Marked `{self.old_git_sha[:8]}` for {prior_group}."
-                )
         if self.rolled_back_groups:
             self.update_slack_thread(
-                f"Rolled back {len(self.rolled_back_groups)} additional deploy group(s) "
-                f"({', '.join(f'`{group}`' for group in self.rolled_back_groups)}), "
-                "not waiting for them to deploy."
+                "Additional deploy groups "
+                f"({', '.join(f'`{group}`' for group in self.rolled_back_groups)}) "
+                "were also rolled back - not waiting for them to deploy."
             )
 
     def on_enter_start_rollback(self) -> None:
@@ -1742,7 +1739,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             return
 
         self.update_slack_thread(
-            f"Marked `{self.old_git_sha[:8]}` for {self.deploy_group}."
+            f"Rollback started: marked `{self.old_git_sha[:8]}` for {self.deploy_group}."
             + (
                 "\n" + self.get_authors()
                 if self.deploy_group_is_set_to_notify("notify_after_mark")
@@ -1836,14 +1833,16 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             )
             self.wait_for_deployment_tasks[target_version] = wait_for_deployment_task
             await wait_for_deployment_task
-            if self.deploy_group_is_set_to_notify("notify_after_wait"):
-                self.ping_authors(
-                    f"Finished waiting for deployment of {target_version}"
-                )
-            else:
-                self.update_slack_thread(
-                    f"Finished waiting for deployment of {target_version}"
-                )
+            # rollbacks already post "Finished rolling back", so this would be redundant
+            if rollback_type is None:
+                if self.deploy_group_is_set_to_notify("notify_after_wait"):
+                    self.ping_authors(
+                        f"Finished waiting for deployment of {target_version}"
+                    )
+                else:
+                    self.update_slack_thread(
+                        f"Finished waiting for deployment of {target_version}"
+                    )
             self.trigger("deploy_finished")
 
         except (KeyboardInterrupt, TimeoutError):
@@ -1879,7 +1878,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             log.warning(f"Failed to DM authors: {traceback.format_exc()}")
 
     def on_enter_rolled_back(self) -> None:
-        message = f"Finished rolling back to `{self.old_deployment_version.short_sha_repr()}` in {self.deploy_group}"
+        message = f"Finished rolling back to `{self.old_deployment_version.short_sha_repr()}` in {self.deploy_group}."
         self.update_slack_status(message)
         # NOTE: update_slack_status() only edits the status message at the top of the thread (which is easy to miss/editable),
         # so we also post this to the thread itself so that it's always clear that a rollback happened and was successful

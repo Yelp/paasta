@@ -2348,7 +2348,7 @@ def test_MarkForDeployProcess_start_rollback_prior_group_tag_failure_only_warns(
 
     # the group was marked, so it still counts as rolled back
     assert any(
-        "Rolled back 1 additional deploy group(s) (`prod.canary`)" in c.args[0]
+        "Additional deploy groups (`prod.canary`) were also rolled back" in c.args[0]
         for c in mock_thread.call_args_list
     )
     assert any(
@@ -2373,8 +2373,8 @@ def test_MarkForDeployProcess_start_rollback_remembers_only_marked_prior_groups(
 
     # prod.broken failed to roll back, so it isn't reported as rolled back
     assert any(
-        "Rolled back 2 additional deploy group(s) (`prod.canary`, `prod.other`), "
-        "not waiting for them to deploy." in c.args[0]
+        "Additional deploy groups (`prod.canary`, `prod.other`) "
+        "were also rolled back - not waiting for them to deploy." in c.args[0]
         for c in mock_thread.call_args_list
     )
 
@@ -2393,7 +2393,7 @@ def test_MarkForDeployProcess_start_rollback_skips_prior_group_on_another_sha(
         "prod.other",
     ]
     assert any(
-        "Rolled back 1 additional deploy group(s) (`prod.other`)" in c.args[0]
+        "Additional deploy groups (`prod.other`) were also rolled back" in c.args[0]
         for c in mock_thread.call_args_list
     )
     assert any(
