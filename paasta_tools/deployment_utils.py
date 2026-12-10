@@ -17,6 +17,7 @@ import os
 import socket
 import time
 from typing import Any
+from typing import Callable
 from typing import Dict
 
 from service_configuration_lib import read_deploy
@@ -185,7 +186,7 @@ def _make_mutate_refs_func(
     service_config: InstanceConfig,
     force_bounce: str,
     desired_state: str,
-) -> remote_git.RefMutator:
+) -> Callable[[Dict[str, str]], Dict[str, str]]:
     """Create a function that will inform send_pack that we want to create tags
     corresponding to the set of branches passed, with the given force_bounce
     and desired_state parameters. These tags will point at the current tip of
@@ -196,16 +197,12 @@ def _make_mutate_refs_func(
     then diff what is returned versus what was passed in, and inform the remote
     git repo of our desires."""
 
-    def mutate_refs(refs: remote_git.RefCollection) -> remote_git.RefCollection:
+    def mutate_refs(refs: Dict[str, str]) -> Dict[str, str]:
         deploy_group = service_config.get_deploy_group()
-        (_, head_sha, _) = get_latest_deployment_tag(
-            {k.decode(): v.decode() for k, v in refs.items()}, deploy_group
-        )
+        (_, head_sha, _) = get_latest_deployment_tag(refs, deploy_group)
         refs[
-            _format_tag(
-                service_config.get_branch(), force_bounce, desired_state
-            ).encode()
-        ] = head_sha.encode()
+            _format_tag(service_config.get_branch(), force_bounce, desired_state)
+        ] = head_sha
         return refs
 
     return mutate_refs

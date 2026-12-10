@@ -11,7 +11,7 @@ containerd
 cookiecutter >= 1.4.0
 croniter
 docker
-dulwich >= 1.2.11  # GIT_SSH_COMMAND support
+dulwich >= 0.17.3
 environment-tools
 ephemeral-port-reserve >= 1.0.1
 graphviz
