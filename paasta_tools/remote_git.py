@@ -13,51 +13,35 @@
 # limitations under the License.
 import logging
 import re
-from typing import TYPE_CHECKING
-from typing import Callable
-from typing import Dict
-from typing import List
 from typing import Optional
-from typing import Set
-from typing import Tuple
-from typing import cast
 
 import dulwich.client
 import dulwich.errors
-from dulwich.client import SendPackResult
-from dulwich.objects import ObjectID
-from dulwich.pack import UnpackedObject
-from dulwich.refs import Ref
 
 from paasta_tools.utils import _run
 from paasta_tools.utils import format_tag
 from paasta_tools.utils import get_paasta_tag_from_deploy_group
 from paasta_tools.utils import timeout
 
-if TYPE_CHECKING:
-    from dulwich.client import DetermineWantsFunc
-    from dulwich.client import GeneratePackDataFunc
-
-RefCollection = Dict[bytes, bytes]
-RefMutator = Callable[[RefCollection], RefCollection]
 log = logging.getLogger(__name__)
 
 
-def _make_determine_wants_func(ref_mutator: RefMutator) -> RefMutator:
+def _make_determine_wants_func(ref_mutator):
     """Returns a safer version of ref_mutator, suitable for passing as the
     determine_wants argument to dulwich's send_pack method. The returned
     function will not delete or modify any existing refs."""
 
-    def determine_wants(old_refs: RefCollection) -> RefCollection:
-        refs = cast(Dict[bytes, bytes], old_refs.copy())
-        new_refs = cast(RefCollection, ref_mutator(refs))
+    def determine_wants(old_refs):
+        refs = {k.decode("UTF-8"): v.decode("UTF-8") for k, v in old_refs.items()}
+        new_refs = ref_mutator(refs)
+        new_refs = {k.encode("UTF-8"): v.encode("UTF-8") for k, v in new_refs.items()}
         new_refs.update(old_refs)  # Make sure we don't delete/modify anything.
         return new_refs
 
     return determine_wants
 
 
-def make_force_push_mutate_refs_func(targets: List[str], sha: str) -> RefMutator:
+def make_force_push_mutate_refs_func(targets, sha):
     """Create a 'force push' function that will inform send_pack that we want
     to mark a certain list of target branches/tags to point to a particular
     git_sha.
@@ -66,25 +50,15 @@ def make_force_push_mutate_refs_func(targets: List[str], sha: str) -> RefMutator
     :param sha: The git sha to point the branches/tags at
     :returns: A function to do the ref manipulation that a dulwich client can use"""
 
-    def mutate_refs(refs: RefCollection) -> RefCollection:
+    def mutate_refs(refs):
         for target in targets:
-            refs[cast(Ref, target.encode("UTF-8"))] = cast(
-                ObjectID, sha.encode("UTF-8")
-            )
+            refs[target.encode("UTF-8")] = sha.encode("UTF-8")
         return refs
 
     return mutate_refs
 
 
-class RefUpdateError(Exception):
-    pass
-
-
-def create_remote_refs(
-    git_url: str,
-    ref_mutator: RefMutator,
-    force: bool = False,
-) -> SendPackResult:
+def create_remote_refs(git_url, ref_mutator, force=False):
     """Creates refs (tags, branches) on a remote git repo.
 
     :param git_url: the URL or path to the remote git repo.
@@ -101,26 +75,13 @@ def create_remote_refs(
     if force is False:
         determine_wants = _make_determine_wants_func(ref_mutator)
     else:
-        determine_wants = cast(RefMutator, ref_mutator)
+        determine_wants = ref_mutator
     # We know we don't need to push any objects.
 
-    def generate_pack_contents(
-        have: Set[ObjectID],
-        want: Set[ObjectID],
-        ofs_delta: bool = False,
-        progress: Callable[[bytes], None] | None = None,
-    ) -> Tuple[int, List[UnpackedObject]]:
+    def generate_pack_contents(have, want, ofs_delta=None):
         return 0, []
 
-    result = client.send_pack(
-        path.encode(),
-        cast(Callable[[Dict[Ref, ObjectID]], Dict[Ref, ObjectID]], determine_wants),
-        cast("GeneratePackDataFunc", generate_pack_contents),
-    )
-    failed_refs = [error for error in (result.ref_status or {}).values() if error]
-    if failed_refs:
-        raise RefUpdateError(", ".join(failed_refs))
-    return result
+    return client.send_pack(path, determine_wants, generate_pack_contents)
 
 
 class LSRemoteException(Exception):
@@ -132,22 +93,17 @@ class LSRemoteException(Exception):
     error_message="Timed out connecting to git server, is it reachable from where you are?",
     use_signals=False,
 )
-def list_remote_refs(git_url: str) -> Dict[str, str]:
+def list_remote_refs(git_url):
     """Get the refs from a remote git repo as a dictionary of name->hash."""
     client, path = dulwich.client.get_transport_and_path(git_url)
     try:
-        refs = client.fetch_pack(
-            path,
-            cast("DetermineWantsFunc", lambda refs, depth: []),
-            None,
-            lambda data: None,
-        )
-        return {k.decode("UTF-8"): v.decode("UTF-8") for k, v in refs.refs.items()}
+        refs = client.fetch_pack(path, lambda refs: [], None, lambda data: None)
+        return {k.decode("UTF-8"): v.decode("UTF-8") for k, v in refs.items()}
     except dulwich.errors.HangupException as e:
         raise LSRemoteException(f"Unable to fetch remote refs from {git_url}: {e}")
 
 
-def get_authors(git_url: str, from_sha: str, to_sha: str) -> Tuple[int, str]:
+def get_authors(git_url, from_sha, to_sha):
     """Gets the list of authors who contributed to a git changeset.
     Currently only supports fetching this in a very "yelpy" way by
     executing a gitolite command"""
