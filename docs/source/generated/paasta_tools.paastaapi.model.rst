@@ -13,6 +13,8 @@ Submodules
    paasta_tools.paastaapi.model.deploy_queue
    paasta_tools.paastaapi.model.deploy_queue_service_instance
    paasta_tools.paastaapi.model.deployment_info
+   paasta_tools.paastaapi.model.deployment_rollback_msg
+   paasta_tools.paastaapi.model.deployment_trigger_msg
    paasta_tools.paastaapi.model.envoy_backend
    paasta_tools.paastaapi.model.envoy_location
    paasta_tools.paastaapi.model.envoy_status
@@ -59,6 +61,7 @@ Submodules
    paasta_tools.paastaapi.model.resource
    paasta_tools.paastaapi.model.resource_item
    paasta_tools.paastaapi.model.resource_value
+   paasta_tools.paastaapi.model.rollback_status
    paasta_tools.paastaapi.model.smartstack_backend
    paasta_tools.paastaapi.model.smartstack_location
    paasta_tools.paastaapi.model.smartstack_status

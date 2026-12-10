@@ -1,3 +1,12 @@
+paasta-tools (1.67.0) jammy; urgency=medium
+
+  * 1.67.0 tagged with 'make release'
+    Commit: API endpoints for managing deployments (#4445)  * API
+    endpoints for managing deployments * update dulwich to latest
+    version
+
+ -- Matteo Piano <mpiano@yelp.com>  Thu, 10 Dec 2026 04:35:11 -0800
+
 paasta-tools (1.66.10) jammy; urgency=medium
 
   * 1.66.10 tagged with 'make release'
