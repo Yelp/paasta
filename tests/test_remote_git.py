@@ -38,6 +38,7 @@ def test_make_determine_wants_func():
     expected = dict(refs)
     expected.update({b"foo": b"bar"})
     assert actual == expected
+    assert expected is not actual
 
 
 def test_non_ascii_tags():
@@ -84,6 +85,7 @@ def test_make_force_push_mutate_refs_func_overwrites_shas():
     )
     actual = mutate_refs_func(input_refs)
     assert actual == expected
+    assert expected is not actual
     assert all([isinstance(k, bytes) for k in actual])
 
 

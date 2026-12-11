@@ -67,11 +67,12 @@ def make_force_push_mutate_refs_func(targets: List[str], sha: str) -> RefMutator
     :returns: A function to do the ref manipulation that a dulwich client can use"""
 
     def mutate_refs(refs: RefCollection) -> RefCollection:
+        new_refs = refs.copy()
         for target in targets:
-            refs[cast(Ref, target.encode("UTF-8"))] = cast(
+            new_refs[cast(Ref, target.encode("UTF-8"))] = cast(
                 ObjectID, sha.encode("UTF-8")
             )
-        return refs
+        return new_refs
 
     return mutate_refs
 
