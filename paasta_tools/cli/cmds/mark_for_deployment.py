@@ -135,6 +135,10 @@ CRASHLOOP_ROLLBACK_COUNTDOWN_REASON = RollbackCountdownReason(
     reason="replicas are crashlooping",
     cancelled_reason="replicas were crashlooping",
 )
+TIMEOUT_ROLLBACK_COUNTDOWN_REASON = RollbackCountdownReason(
+    reason="the deploy timed out",
+    cancelled_reason="the deploy had timed out",
+)
 DEFAULT_STUCK_BOUNCE_RUNBOOK = "y/stuckbounce"
 # Lets a manual run target another table (e.g. a test table) without changing system config
 SLACK_THREAD_TABLE_ENV_VAR = "PAASTA_DEPLOY_SLACK_THREADS_TABLE"
@@ -910,6 +914,17 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             "crashloop_rollback_percentage_threshold",
             system_paasta_config.get_crashloop_rollback_percentage_threshold(),
         )
+        # whether timeout-based auto-rollbacks are configured for this step. Like crashloop_auto_rollback_available,
+        # this never changes during the deploy: the Slack buttons toggle timeout_auto_rollback_enabled instead
+        self.timeout_auto_rollback_available: bool = (
+            self._get_deploy_group_config(
+                "auto_rollback_on_timeout",
+                system_paasta_config.get_auto_rollback_on_timeout(),
+            )
+            # without this, a timeout would start a countdown to a rollback that can't happen
+            and rollback_is_possible
+        )
+        self.timeout_auto_rollback_enabled = self.timeout_auto_rollback_available
         self.alertmanager_rollback_enabled: bool = (
             self._get_deploy_group_config(
                 "alertmanager_rollback",
@@ -1279,6 +1294,18 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                 "trigger": "rollback_crashloop_failure",
             }
             yield {
+                "source": self.rollforward_states,
+                "dest": "start_rollback",
+                "trigger": "rollback_timeout_failure",
+                "conditions": [self.timeout_rollbacks_enabled],
+                "before": self.log_timeout_rollback,
+            }
+            yield {
+                "source": self.rollback_states,
+                "dest": None,
+                "trigger": "rollback_timeout_failure",
+            }
+            yield {
                 "source": self.rollback_states,
                 "dest": "start_deploy",
                 "trigger": "forward_button_clicked",
@@ -1405,22 +1432,46 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         yield {
             "source": "*",
             "dest": None,
+            "trigger": "deploy_timed_out",
+            "conditions": [self.timeout_rollbacks_enabled],
+            "unless": [self.already_rolling_back],
+            "before": functools.partial(
+                self.start_auto_rollback_countdown,
+                "rollback_timeout_failure",
+                reason=TIMEOUT_ROLLBACK_COUNTDOWN_REASON.reason,
+                cancelled_reason=TIMEOUT_ROLLBACK_COUNTDOWN_REASON.cancelled_reason,
+            ),
+        }
+        # if it isn't going to roll back (or already is), a timeout will cancel the deploy.
+        # This must come after the transition above: the first one whose conditions pass wins
+        yield {
+            "source": [s for s in self.states() if not self.is_terminal_state(s)],
+            "dest": "deploy_cancelled",
+            "trigger": "deploy_timed_out",
+        }
+        yield {
+            "source": "*",
+            "dest": None,
             "trigger": "snooze_button_clicked",
             "before": self.restart_timer,
             "conditions": [self.is_timer_running],
         }
 
     def disable_auto_rollbacks(self) -> None:
+        # this must come first: the countdown is how we know that the deploy timed out
+        self.cancel_timed_out_deploy()
         self.cancel_auto_rollback_countdown()
         self.auto_rollback = False
         self.alertmanager_rollback_enabled = False
         self.crashloop_auto_rollback_enabled = False
+        self.timeout_auto_rollback_enabled = False
         self.restart_auto_certify_if_safe()
         message = (
-            "Automatic SLO, AlertManager and crashloop rollbacks disabled for this deploy. "
+            "Automatic SLO, AlertManager, crashloop and timeout rollbacks disabled for this deploy. "
             "To disable this permanently, edit `deploy.yaml` and set `auto_rollback: false` (for SLO-triggered rollbacks) "
             "+ `alertmanager_rollback: false` (for AlertManager-triggered rollbacks) "
-            f"+ `enable_crashloop_auto_rollback: false` (for crashloop-triggered rollbacks) for the `{self.deploy_group}` step."
+            "+ `enable_crashloop_auto_rollback: false` (for crashloop-triggered rollbacks) "
+            f"+ `auto_rollback_on_timeout: false` (for timeout-triggered rollbacks) for the `{self.deploy_group}` step."
         )
         self.update_slack_status(message)
         self.update_slack_thread(message)
@@ -1431,21 +1482,25 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         # unlike SLO/AlertManager rollbacks, we only watch for crashloops if they're configured for this step - so we
         # can only turn crashloop rollbacks back on if they were configured in the first place
         self.crashloop_auto_rollback_enabled = self.crashloop_auto_rollback_available
+        # like crashloop rollbacks, timeout rollbacks only come back on if they were configured for this step
+        self.timeout_auto_rollback_enabled = self.timeout_auto_rollback_available
         self.auto_rollbacks_ever_enabled = True
         # NOTE: if AlertManager rollbacks weren't enabled at the start of this deploy, the watcher
         # will only be started now - so any alerts that are already firing will be ignored
         self.start_alertmanager_watcher()
-        enabled = (
-            "SLO, AlertManager and crashloop"
-            if self.crashloop_auto_rollback_enabled
-            else "SLO and AlertManager"
-        )
+        enabled_kinds = ["SLO", "AlertManager"]
+        if self.crashloop_auto_rollback_enabled:
+            enabled_kinds.append("crashloop")
+        if self.timeout_auto_rollback_enabled:
+            enabled_kinds.append("timeout")
+        enabled = f"{', '.join(enabled_kinds[:-1])} and {enabled_kinds[-1]}"
         message = (
             f"Automatic {enabled} rollback enabled for this deploy. "
             "Will watch for failures and rollback when necessary. "
             "To set this permanently, edit `deploy.yaml` and set `auto_rollback: true` (for SLO-triggered rollbacks) "
             "+ `alertmanager_rollback: true` (for AlertManager-triggered rollbacks) "
-            f"+ `enable_crashloop_auto_rollback: true` (for crashloop-triggered rollbacks) for the `{self.deploy_group}` step."
+            "+ `enable_crashloop_auto_rollback: true` (for crashloop-triggered rollbacks) "
+            f"+ `auto_rollback_on_timeout: true` (for timeout-triggered rollbacks) for the `{self.deploy_group}` step."
         )
         self.update_slack_status(message)
         self.update_slack_thread(message)
@@ -1468,13 +1523,26 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         This getter exists so it can be a condition on transitions, since those need to be callables."""
         return self.crashloop_auto_rollback_enabled
 
+    def timeout_rollbacks_enabled(self) -> bool:
+        """Whether timeout-based auto-rollbacks are enabled.
+
+        This getter exists so it can be a condition on transitions, since those need to be callables."""
+        return self.timeout_auto_rollback_enabled
+
     def any_auto_rollback_kind_enabled(self) -> bool:
-        """Whether any kind of auto-rollback (SLO, AlertManager or crashloop) is enabled."""
-        return self.any_auto_rollbacks_enabled() or self.crashloop_rollbacks_enabled()
+        """Whether any kind of auto-rollback (SLO, AlertManager, crashloop or timeout) is enabled."""
+        return (
+            self.any_auto_rollbacks_enabled()
+            or self.crashloop_rollbacks_enabled()
+            or self.timeout_rollbacks_enabled()
+        )
 
     def any_rollback_condition_failing(self) -> bool:
-        return super().any_rollback_condition_failing() or (
-            self.crashloop_rollbacks_enabled() and self.any_crashloop_failing()
+        return (
+            super().any_rollback_condition_failing()
+            or (self.crashloop_rollbacks_enabled() and self.any_crashloop_failing())
+            # a deploy that timed out can't recover, so it's "failing" for as long as we're counting down to roll back
+            or self.is_timer_running("rollback_timeout_failure")
         )
 
     def any_auto_rollbacks_enabled(self) -> bool:
@@ -1546,6 +1614,8 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.cancel_paasta_status_reminder()
 
     def on_forward_button_clicked(self) -> None:
+        # this must come first: the countdown is how we know that the deploy timed out
+        self.cancel_timed_out_deploy()
         # a human telling us to go forward overrides any pending automatic rollback
         self.cancel_auto_rollback_countdown()
         # if we'd rolled back, we're going forward again rather than abandoning: say so (rather than letting
@@ -1699,8 +1769,10 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                 )
             self.trigger("deploy_finished")
 
-        except (KeyboardInterrupt, TimeoutError):
+        except KeyboardInterrupt:
             self.trigger("deploy_cancelled")
+        except TimeoutError:
+            self.trigger("deploy_timed_out")
         except NoSuchCluster:
             self.trigger("deploy_errored")
         except asyncio.CancelledError:
@@ -1777,6 +1849,18 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             "Nothing is preventing us from automatically certifying anymore."
         )
         self.start_timer(self.get_auto_certify_delay(), "auto_certify", "certify")
+
+    def cancel_timed_out_deploy(self) -> None:
+        """If we're counting down to roll back a deploy that timed out, cancel the countdown and the deploy with it.
+
+        We stop waiting for the new version once it times out, so if the rollback is called off (e.g., a human
+        disabled auto rollbacks or clicked "forward") nothing else would ever finish the deploy."""
+        if not self.cancel_auto_rollback_countdown("rollback_timeout_failure"):
+            return
+        self.update_slack_thread(
+            "The deploy timed out and we're no longer going to roll back automatically, so we've stopped waiting for it."
+        )
+        self.trigger("deploy_cancelled")
 
     def get_reason_not_to_auto_certify(self) -> Optional[str]:
         """If it isn't currently safe to automatically certify this deploy, returns a human-readable reason why."""
@@ -1958,6 +2042,13 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.rollback_type = RollbackTypes.AUTOMATIC_CRASHLOOP_ROLLBACK
         rollback_details = self.__build_rollback_audit_details(
             RollbackTypes.AUTOMATIC_CRASHLOOP_ROLLBACK
+        )
+        self._log_rollback(rollback_details)
+
+    def log_timeout_rollback(self) -> None:
+        self.rollback_type = RollbackTypes.AUTOMATIC_TIMEOUT_ROLLBACK
+        rollback_details = self.__build_rollback_audit_details(
+            RollbackTypes.AUTOMATIC_TIMEOUT_ROLLBACK
         )
         self._log_rollback(rollback_details)
 

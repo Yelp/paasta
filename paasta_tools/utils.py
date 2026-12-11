@@ -194,6 +194,7 @@ class RollbackTypes(Enum):
     AUTOMATIC_METRIC_ROLLBACK = "automatic_metric_rollback"
     AUTOMATIC_ALERTMANAGER_ROLLBACK = "automatic_alertmanager_rollback"
     AUTOMATIC_CRASHLOOP_ROLLBACK = "automatic_crashloop_rollback"
+    AUTOMATIC_TIMEOUT_ROLLBACK = "automatic_timeout_rollback"
     USER_INITIATED_ROLLBACK = "user_initiated_rollback"
 
 
@@ -2007,6 +2008,7 @@ class SystemPaastaConfigDict(TypedDict, total=False):
     enable_crashloop_auto_rollback: bool
     min_restarts_for_crashloop_rollback: int
     crashloop_rollback_percentage_threshold: float
+    auto_rollback_on_timeout: bool
     alertmanager_url: str
     enable_alertmanager_rollback: bool
     alertmanager_poll_interval_s: int
@@ -2751,6 +2753,9 @@ class SystemPaastaConfig:
 
     def get_crashloop_rollback_percentage_threshold(self) -> float:
         return self.config_dict.get("crashloop_rollback_percentage_threshold", 1.0)
+
+    def get_auto_rollback_on_timeout(self) -> bool:
+        return self.config_dict.get("auto_rollback_on_timeout", False)
 
     def get_spark_k8s_role(self) -> str:
         return self.config_dict.get("spark_k8s_role", "spark")
