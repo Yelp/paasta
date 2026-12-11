@@ -88,6 +88,7 @@ Schemas:
 - **No module-level side effects** (other than imports)
 - **Avoid adding to `paasta_tools/utils.py`** - it's already large; prefer more specific modules
 - `mock.patch` must use `autospec=True` (enforced by pre-commit)
+- Prefer a pytest fixture that patches a single thing and `yield`s the mock (so tests can assert on it) over one fixture that patches several things
 
 ## Legacy Code
 - `paasta_tools/mesos/` - **deprecated and unused**; do not modify or extend

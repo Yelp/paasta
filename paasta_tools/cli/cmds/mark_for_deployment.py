@@ -50,8 +50,8 @@ import progressbar
 from botocore.config import Config
 from slackclient import SlackClient
 from sticht import state_machine
+from sticht.rollbacks.base import AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
 from sticht.rollbacks.base import RollbackSlackDeploymentProcess
-from sticht.rollbacks.slo import SLOWatcher
 
 from paasta_tools import remote_git
 from paasta_tools.api import client
@@ -864,6 +864,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.deployment_version = DeploymentVersion(commit, image_version)
         self.old_deployment_version = DeploymentVersion(old_git_sha, old_image_version)
         self.git_url = git_url
+        # NOTE: marking the version that is already deployed also skips the preexisting alert gate. We may want to revisit this later.
         rollback_is_possible = (
             old_git_sha is not None
             and self.deployment_version != self.old_deployment_version
@@ -942,8 +943,8 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.human_readable_status = "Waiting on mark-for-deployment to initialize..."
         self.progress = Progress()
         self.last_action = None
-        self.slo_watchers: List[SLOWatcher] = []
-        self.start_slo_watcher_threads(self.service, self.soa_dir)
+        if not self.preexisting_alert_gate_enabled():
+            self.start_slo_watcher_threads(self.service, self.soa_dir)
 
         if self.alertmanager_rollback_enabled:
             self.start_alertmanager_watcher()
@@ -1070,6 +1071,9 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         return f"Deploy of `{self.deployment_version.short_sha_repr()}` of `{self.service}` to `{self.deploy_group}`:"
 
     def on_enter_start_deploy(self) -> None:
+        # With the alert gate on, SLO watchers start here, once the gate is clear or bypassed. Otherwise an SLO that
+        # went bad while we were held would be blamed on a deploy that hasn't started.
+        self.start_slo_watcher_threads(self.service, self.soa_dir)
         self.update_slack_status(
             f"Marking `{self.deployment_version.short_sha_repr()}` for deployment for {self.deploy_group}..."
         )
@@ -1365,7 +1369,11 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             "dest": None,
             "trigger": "alertmanager_started_failing",
             "conditions": [self.alertmanager_rollbacks_enabled],
-            "unless": [self.already_rolling_back, self._alertmanager_dry_run],
+            "unless": [
+                self.already_rolling_back,
+                self.waiting_at_alert_gate,
+                self._alertmanager_dry_run,
+            ],
             "before": functools.partial(
                 self.start_auto_rollback_countdown,
                 "rollback_alertmanager_failure",
@@ -1462,6 +1470,23 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         This getter exists so it can be a condition on transitions, since those need to be callables."""
         return self.alertmanager_rollback_enabled
 
+    def preexisting_alert_gate_enabled(self) -> bool:
+        """Whether to wait for pre-existing alerts before deploying.
+
+        Without --wait-for-deployment nobody is watching to click proceed, so we deploy as before. Dry-run only logs
+        what AlertManager would have done, so it never changes the deploy flow either."""
+        return (
+            self.block
+            and self.alertmanager_rollback_enabled
+            and not self.alertmanager_rollback_dry_run
+        )
+
+    def preexisting_alert_gate_release_state(self) -> str:
+        return "start_deploy"
+
+    def preexisting_alert_gate_timeout_state(self) -> str:
+        return "deploy_cancelled"
+
     def crashloop_rollbacks_enabled(self) -> bool:
         """Whether crashloop-based auto-rollbacks are enabled.
 
@@ -1494,6 +1519,15 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
 
     def already_rolling_back(self) -> bool:
         return self.state in self.rollback_states
+
+    def waiting_at_alert_gate(self) -> bool:
+        """Whether the deploy is held at the alert gate, i.e., nothing has been deployed yet.
+
+        The gate state is named after what it waits for (no pre-existing alerts), so being in it means we ARE still
+        waiting: alerts were firing before the deploy and it holds until they resolve or someone clicks proceed.
+
+        This getter exists so it can be a condition on transitions, since those need to be callables."""
+        return self.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
 
     def status_code_by_state(self) -> Mapping[str, int]:
         codes = {
@@ -1841,6 +1875,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         inactive_button_texts = {
             "forward": f"Continue Forward to {version_short_str} :arrow_forward:",
             "complete": f"Complete deploy to {version_short_str} :white_check_mark:",
+            "proceed": f"Deploy {version_short_str} anyway :warning:",
             "snooze": "Reset countdown",
             "enable_auto_rollbacks": "Enable auto rollbacks :eyes:",
             "disable_auto_rollbacks": "Disable auto rollbacks :close_eyes_monkey:",
