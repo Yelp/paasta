@@ -52,7 +52,6 @@ from slackclient import SlackClient
 from sticht import state_machine
 from sticht.rollbacks.base import AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
 from sticht.rollbacks.base import RollbackSlackDeploymentProcess
-from sticht.rollbacks.slo import SLOWatcher
 
 from paasta_tools import remote_git
 from paasta_tools.api import client
@@ -944,10 +943,8 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.human_readable_status = "Waiting on mark-for-deployment to initialize..."
         self.progress = Progress()
         self.last_action = None
-        self.slo_watchers: List[SLOWatcher] = []
-        self.slo_watchers_started = False
         if not self.preexisting_alert_gate_enabled():
-            self.start_slo_watchers_once()
+            self.start_slo_watcher_threads(self.service, self.soa_dir)
 
         if self.alertmanager_rollback_enabled:
             self.start_alertmanager_watcher()
@@ -956,13 +953,6 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         super().__init__()
         self.record_slack_thread(system_paasta_config)
         self.print_who_is_running_this()
-
-    def start_slo_watchers_once(self) -> None:
-        # start_deploy is also entered from the rollback states (forward button), when they're already running.
-        if self.slo_watchers_started:
-            return
-        self.slo_watchers_started = True
-        self.start_slo_watcher_threads(self.service, self.soa_dir)
 
     def start_alertmanager_watcher(self) -> None:
         if self.alertmanager_watcher is not None or not self.alertmanager_url:
@@ -1083,7 +1073,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
     def on_enter_start_deploy(self) -> None:
         # With the alert gate on, SLO watchers start here, once the gate is clear or bypassed. Otherwise an SLO that
         # went bad while we were held would be blamed on a deploy that hasn't started.
-        self.start_slo_watchers_once()
+        self.start_slo_watcher_threads(self.service, self.soa_dir)
         self.update_slack_status(
             f"Marking `{self.deployment_version.short_sha_repr()}` for deployment for {self.deploy_group}..."
         )
@@ -1360,7 +1350,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             "dest": None,
             "trigger": "slos_started_failing",
             "conditions": [self.auto_rollbacks_enabled],
-            "unless": [self.already_rolling_back, self.waiting_at_alert_gate],
+            "unless": [self.already_rolling_back],
             "before": functools.partial(
                 self.start_auto_rollback_countdown,
                 "rollback_slo_failure",

@@ -2359,20 +2359,6 @@ def test_slo_watchers_start_when_there_are_no_preexisting_alerts(
     mock_start_slo_watcher_threads.assert_called_once_with("service", "soa_dir")
 
 
-def test_slo_watchers_do_not_start_again_when_start_deploy_is_re_entered(
-    mock_periodically_update_slack,
-    mock_get_instance_configs,
-    mock_start_slo_watcher_threads,
-):
-    mfdp = make_mfdp_for_alert_gate()
-    mfdp.start_slo_watchers_once()
-
-    # e.g., the forward button after a rollback enters start_deploy again
-    mfdp.start_slo_watchers_once()
-
-    mock_start_slo_watcher_threads.assert_called_once_with("service", "soa_dir")
-
-
 def test_slo_watchers_never_start_if_the_alert_gate_times_out(
     mock_periodically_update_slack,
     mock_get_instance_configs,
