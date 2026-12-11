@@ -7,12 +7,15 @@ from typing import Union
 from kubernetes.client import V1DeleteOptions
 from kubernetes.client import V1Deployment
 from kubernetes.client import V1Job
+from kubernetes.client import V1NetworkPolicy
 from kubernetes.client import V1PodDisruptionBudget
 from kubernetes.client import V1StatefulSet
 from kubernetes.client.rest import ApiException
 
 from paasta_tools.autoscaling.autoscaling_service_lib import autoscaling_is_paused
 from paasta_tools.eks_tools import load_eks_service_config_no_cache
+from paasta_tools.firewall_tools import create_network_policy
+from paasta_tools.firewall_tools import network_policy_for_service_instance
 from paasta_tools.kubernetes_tools import HpaOverride
 from paasta_tools.kubernetes_tools import KubeClient
 from paasta_tools.kubernetes_tools import KubeDeployment
@@ -123,6 +126,7 @@ class Application(ABC):
         :param kube_client:
         """
         self.ensure_pod_disruption_budget(kube_client, self.soa_config.get_namespace())
+        self.ensure_network_policy(kube_client, self.soa_config.get_namespace())
 
     def update_dependency_api_objects(self, kube_client: KubeClient) -> None:
         """
@@ -165,6 +169,29 @@ class Application(ABC):
         else:
             self.logging.info(
                 "deleted pod disruption budget/{} from namespace/{}".format(
+                    self.item.metadata.name, self.item.metadata.namespace
+                )
+            )
+
+    def delete_network_policy(self, kube_client: KubeClient) -> None:
+        try:
+            kube_client.networking.delete_namespaced_network_policy(
+                name=self.item.metadata.name,
+                namespace=self.item.metadata.namespace,
+                body=V1DeleteOptions(),
+            )
+        except ApiException as e:
+            if e.status == 404:
+                self.logging.debug(
+                    "not deleting nonexistent networkpolicy/{} from namespace/{}".format(
+                        self.item.metadata.name, self.item.metadata.namespace
+                    )
+                )
+            else:
+                raise
+        else:
+            self.logging.info(
+                "deleted networkpolicy/{} from namespace/{}".format(
                     self.item.metadata.name, self.item.metadata.namespace
                 )
             )
@@ -239,6 +266,51 @@ class Application(ABC):
                 namespace=pdr.metadata.namespace,
             )
 
+    def ensure_network_policy(
+        self, kube_client: KubeClient, namespace: str
+    ) -> Optional[V1NetworkPolicy]:
+        firewall_config = self.soa_config.get_firewall_config()
+        if not firewall_config:
+            # No block means no policy: remove any left over from a removed
+            # firewall block, so dropping the config drops its policy too
+            self.delete_network_policy(kube_client)
+            return None
+        system_paasta_config = load_system_paasta_config()
+        policy = network_policy_for_service_instance(
+            service=self.kube_deployment.service,
+            instance=self.kube_deployment.instance,
+            namespace=namespace,
+            firewall_config=firewall_config,
+            baseline_egress=system_paasta_config.get_network_policy_baseline_egress(),
+            baseline_ingress=system_paasta_config.get_network_policy_baseline_ingress(),
+        )
+        try:
+            existing_policy = kube_client.networking.read_namespaced_network_policy(
+                name=policy.metadata.name, namespace=policy.metadata.namespace
+            )
+        except ApiException as e:
+            if e.status == 404:
+                existing_policy = None
+            else:
+                raise
+
+        if existing_policy:
+            if existing_policy.spec != policy.spec:
+                logging.info(f"Updating networkpolicy {policy.metadata.name}")
+                return kube_client.networking.patch_namespaced_network_policy(
+                    name=policy.metadata.name,
+                    namespace=policy.metadata.namespace,
+                    body=policy,
+                )
+            logging.info(f"networkpolicy {policy.metadata.name} up to date")
+            return existing_policy
+        logging.info(f"creating networkpolicy {policy.metadata.name}")
+        return create_network_policy(
+            kube_client=kube_client,
+            network_policy=policy,
+            namespace=policy.metadata.namespace,
+        )
+
 
 class DeploymentWrapper(Application):
     def __init__(
@@ -282,6 +354,7 @@ class DeploymentWrapper(Application):
                 )
             )
         self.delete_pod_disruption_budget(kube_client)
+        self.delete_network_policy(kube_client)
         self.delete_horizontal_pod_autoscaler(kube_client)
 
     def get_existing_app(self, kube_client: KubeClient):
@@ -296,6 +369,7 @@ class DeploymentWrapper(Application):
             namespace=self.soa_config.get_namespace(),
         )
         self.ensure_pod_disruption_budget(kube_client, self.soa_config.get_namespace())
+        self.ensure_network_policy(kube_client, self.soa_config.get_namespace())
         self.sync_horizontal_pod_autoscaler(kube_client)
 
     def update(self, kube_client: KubeClient) -> None:
@@ -433,6 +507,7 @@ class StatefulSetWrapper(Application):
                 )
             )
         self.delete_pod_disruption_budget(kube_client)
+        self.delete_network_policy(kube_client)
 
     def create(self, kube_client: KubeClient):
         create_stateful_set(
