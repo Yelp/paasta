@@ -24,11 +24,15 @@ from paasta_tools.utils import load_system_paasta_config
 try:
     from okta_auth import get_and_cache_jwt_default
     from vault_tools.oidc import get_instance_oidc_identity_token
+    from vault_tools.oidc import get_pod_identity_oidc_token
 except ImportError:
 
     def get_instance_oidc_identity_token(
         role: str, ecosystem: Optional[str] = None
     ) -> str:
+        return ""
+
+    def get_pod_identity_oidc_token(role: str, ecosystem: Optional[str] = None) -> str:
         return ""
 
     def get_and_cache_jwt_default(
@@ -45,6 +49,12 @@ def get_service_auth_token() -> str:
     """Uses instance profile to authenticate with Vault and generate token for service authentication"""
     vault_role = load_system_paasta_config().get_service_auth_vault_role()
     return get_instance_oidc_identity_token(vault_role)
+
+
+def get_pod_identity_auth_token() -> str:
+    """Uses pod identity role to authenticate with Vault and generate an OIDC token"""
+    vault_role = load_system_paasta_config().get_service_auth_vault_role()
+    return get_pod_identity_oidc_token(vault_role)
 
 
 def get_sso_auth_token(paasta_apis: bool = False) -> str:

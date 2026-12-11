@@ -29,9 +29,9 @@ from paasta_tools.cli.cmds.status import add_instance_filter_arguments
 from paasta_tools.cli.cmds.status import apply_args_filters
 from paasta_tools.cli.utils import get_instance_config
 from paasta_tools.cli.utils import get_paasta_oapi_client_with_auth
+from paasta_tools.cli.utils import issue_state_change_for_service_shim
 from paasta_tools.cli.utils import parse_error
 from paasta_tools.deployment_utils import get_deploy_info
-from paasta_tools.deployment_utils import issue_state_change_for_service
 from paasta_tools.flink_tools import FlinkDeploymentConfig
 from paasta_tools.generate_deployments_for_service import get_latest_deployment_tag
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
@@ -245,7 +245,7 @@ def paasta_start_or_stop(args, desired_state):
                     git_desired_state = (
                         "start" if desired_state == "restart" else desired_state
                     )
-                    issue_state_change_for_service(
+                    issue_state_change_for_service_shim(
                         service_config=service_config,
                         force_bounce=force_bounce,
                         desired_state=git_desired_state,
