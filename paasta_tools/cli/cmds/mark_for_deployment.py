@@ -1126,6 +1126,11 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
     def roll_forward_prior_groups(self) -> None:
         """Marks the prior deploy groups we rolled back for the new version again, so rolling forward undoes all of
         the rollback, not just self.deploy_group's."""
+        # if we haven't previously rolled back during this m-f-d, we shouldn't
+        # touch any other deploy groups - this is really just so that we're not
+        # in an inconsistent state if someone decides to ignore an 
+        # auto-rollback and roll-forward AFTER we've marked the rollback
+        # ...but function naming is hard!
         if not self.rolled_back_groups:
             return
         # like on_enter_start_rollback, only touch a group that is still on the version we rolled it back to: if
