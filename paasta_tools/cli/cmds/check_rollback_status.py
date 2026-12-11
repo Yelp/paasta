@@ -18,9 +18,9 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
         "check-rollback-status",
         help="Check if a commit was previously rolled back for a deploy group",
         description=(
-            "Checks whether a given commit has been marked as rolled back "
-            "for a deploy group. Exit code 0 means the commit is safe to "
-            "deploy, exit code 1 means it was previously rolled back."
+            "Checks whether any of the given commits have been marked as rolled "
+            "back for a deploy group. Exit code 0 means the commits are safe to "
+            "deploy, exit code 1 means at least one was previously rolled back."
         ),
     )
     parser.add_argument(
@@ -39,7 +39,8 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "-k",
         "--commit",
-        help="Git SHA to check",
+        help="Git SHA to check. May be repeated to check multiple commits.",
+        action="append",
         required=True,
     )
     parser.add_argument(
@@ -54,7 +55,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
 def paasta_check_rollback_status(args: argparse.Namespace) -> int:
     service = args.service
     deploy_group = args.deploy_group
-    commit = args.commit
+    commits = args.commit
     soa_dir = args.soa_dir
 
     try:
@@ -69,12 +70,15 @@ def paasta_check_rollback_status(args: argparse.Namespace) -> int:
         print(f"ERROR: Could not fetch remote refs: {e}", file=sys.stderr)
         return 2
 
-    rollback_tags = get_rollback_tags_for_sha(refs, deploy_group, commit)
-    if rollback_tags:
-        print(f"ROLLED BACK: Commit {commit} was rolled back for {deploy_group}")
-        for _, tstamp in rollback_tags:
-            print(f"  Rolled back at: {tstamp}")
-        return 1
+    any_rolled_back = False
+    for commit in commits:
+        rollback_tags = get_rollback_tags_for_sha(refs, deploy_group, commit)
+        if rollback_tags:
+            any_rolled_back = True
+            print(f"ROLLED BACK: Commit {commit} was rolled back for {deploy_group}")
+            for _, tstamp in rollback_tags:
+                print(f"  Rolled back at: {tstamp}")
+        else:
+            print(f"OK: Commit {commit} has not been rolled back for {deploy_group}")
 
-    print(f"OK: Commit {commit} has not been rolled back for {deploy_group}")
-    return 0
+    return 1 if any_rolled_back else 0

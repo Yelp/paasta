@@ -33,7 +33,7 @@ def test_make_determine_wants_func():
     assert determine_wants(refs) == refs
 
     # only allow new things
-    determine_wants = remote_git._make_determine_wants_func(lambda x: {b"foo": b"bar"})
+    determine_wants = remote_git._make_determine_wants_func(lambda x: {"foo": "bar"})
     actual = determine_wants(refs)
     expected = dict(refs)
     expected.update({b"foo": b"bar"})
@@ -48,11 +48,7 @@ def test_non_ascii_tags():
         autospec=True,
         return_value=(
             mock.Mock(
-                **{
-                    "fetch_pack.return_value": mock.Mock(
-                        refs={"☃".encode("UTF-8"): b"deadbeef"}
-                    )
-                }
+                **{"fetch_pack.return_value": {"☃".encode("UTF-8"): b"deadbeef"}}
             ),
             "path",
         ),
@@ -98,12 +94,11 @@ def test_create_remote_refs_is_safe_by_default(
         fake_git_client,
         "fake_path",
     )
-    fake_git_client.send_pack.return_value.ref_status = {b"refs/foo": None}
     remote_git.create_remote_refs(
         git_url=git_url, ref_mutator=mock.sentinel.ref_mutator
     )
     fake_git_client.send_pack.assert_called_once_with(
-        b"fake_path", mock_make_determine_wants_func.return_value, mock.ANY
+        "fake_path", mock_make_determine_wants_func.return_value, mock.ANY
     )
 
 
@@ -117,12 +112,11 @@ def test_create_remote_refs_allows_force_and_uses_the_provided_mutator(
         fake_git_client,
         "fake_path",
     )
-    fake_git_client.send_pack.return_value.ref_status = {b"refs/foo": None}
     remote_git.create_remote_refs(
         git_url=git_url, ref_mutator=mock.sentinel.ref_mutator, force=True
     )
     fake_git_client.send_pack.assert_called_once_with(
-        b"fake_path", mock.sentinel.ref_mutator, mock.ANY
+        "fake_path", mock.sentinel.ref_mutator, mock.ANY
     )
 
 
