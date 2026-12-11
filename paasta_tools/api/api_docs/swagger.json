@@ -682,6 +682,12 @@
                         "name": "desired_state",
                         "required": true,
                         "type": "string"
+                    },
+                    {
+                        "in": "query",
+                        "description": "Perform git tagging operations in backend",
+                        "name": "push_tags",
+                        "type": "boolean"
                     }
                 ]
             }
