@@ -129,6 +129,9 @@
                     "minimum": 0,
                     "maximum": 1
                 },
+                "auto_rollback_on_timeout": {
+                    "type": "boolean"
+                },
                 "service_account": {
                     "type": "string"
                 }
