@@ -65,6 +65,8 @@ from paasta_tools.cli.cmds.status import recent_container_restart
 from paasta_tools.cli.utils import get_jenkins_build_output_url
 from paasta_tools.cli.utils import lazy_choices_completer
 from paasta_tools.cli.utils import list_deploy_groups
+from paasta_tools.cli.utils import mark_for_deployment_shim
+from paasta_tools.cli.utils import rollback_deployment_shim
 from paasta_tools.cli.utils import validate_git_sha
 from paasta_tools.cli.utils import validate_given_deploy_groups
 from paasta_tools.cli.utils import validate_service_name
@@ -73,8 +75,6 @@ from paasta_tools.deployment_utils import RollbackStatus
 from paasta_tools.deployment_utils import get_currently_deployed_sha
 from paasta_tools.deployment_utils import get_currently_deployed_version
 from paasta_tools.deployment_utils import get_deploy_info
-from paasta_tools.deployment_utils import mark_for_deployment
-from paasta_tools.deployment_utils import rollback_deployment
 from paasta_tools.eks_tools import EksDeploymentConfig
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
 from paasta_tools.long_running_service_tools import LongRunningServiceConfig
@@ -1073,7 +1073,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.update_slack_status(
             f"Marking `{self.deployment_version.short_sha_repr()}` for deployment for {self.deploy_group}..."
         )
-        self.mark_for_deployment_return_code = mark_for_deployment(
+        self.mark_for_deployment_return_code = mark_for_deployment_shim(
             git_url=self.git_url,
             deploy_group=self.deploy_group,
             service=self.service,
@@ -1579,7 +1579,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.update_slack_status(
             f"Rolling back ({self.deploy_group}) to {self.old_deployment_version}"
         )
-        rollback_status = rollback_deployment(
+        rollback_status = rollback_deployment_shim(
             git_url=self.git_url,
             deploy_group=self.deploy_group,
             service=self.service,

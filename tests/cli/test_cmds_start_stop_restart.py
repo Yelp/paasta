@@ -31,7 +31,7 @@ from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
     "paasta_tools.cli.cmds.start_stop_restart.apply_args_filters", autospec=True
 )
 @mock.patch(
-    "paasta_tools.cli.cmds.start_stop_restart.issue_state_change_for_service",
+    "paasta_tools.cli.cmds.start_stop_restart.issue_state_change_for_service_shim",
     autospec=True,
 )
 @mock.patch("paasta_tools.utils.format_timestamp", autospec=True)
@@ -144,7 +144,7 @@ def test_paasta_start_or_stop(
     "paasta_tools.cli.cmds.start_stop_restart.apply_args_filters", autospec=True
 )
 @mock.patch(
-    "paasta_tools.cli.cmds.start_stop_restart.issue_state_change_for_service",
+    "paasta_tools.cli.cmds.start_stop_restart.issue_state_change_for_service_shim",
     autospec=True,
 )
 @mock.patch("paasta_tools.utils.format_timestamp", autospec=True)
@@ -226,7 +226,7 @@ def test_paasta_start_or_stop_with_deploy_group(
     "paasta_tools.cli.cmds.start_stop_restart.apply_args_filters", autospec=True
 )
 @mock.patch(
-    "paasta_tools.cli.cmds.start_stop_restart.issue_state_change_for_service",
+    "paasta_tools.cli.cmds.start_stop_restart.issue_state_change_for_service_shim",
     autospec=True,
 )
 @mock.patch("paasta_tools.utils.format_timestamp", autospec=True)
@@ -424,7 +424,7 @@ def test_start_or_stop_bad_refs(
     "paasta_tools.cli.cmds.start_stop_restart.apply_args_filters", autospec=True
 )
 @mock.patch(
-    "paasta_tools.cli.cmds.start_stop_restart.issue_state_change_for_service",
+    "paasta_tools.cli.cmds.start_stop_restart.issue_state_change_for_service_shim",
     autospec=True,
 )
 @mock.patch("paasta_tools.utils.format_timestamp", autospec=True)
@@ -513,7 +513,7 @@ class TestStopErrorsIfUnderspecified:
     "paasta_tools.cli.cmds.start_stop_restart.apply_args_filters", autospec=True
 )
 @mock.patch(
-    "paasta_tools.cli.cmds.start_stop_restart.issue_state_change_for_service",
+    "paasta_tools.cli.cmds.start_stop_restart.issue_state_change_for_service_shim",
     autospec=True,
 )
 @mock.patch(

@@ -24,10 +24,15 @@ from pytest import raises
 
 from paasta_tools.cli import utils
 from paasta_tools.cli.utils import extract_tags
+from paasta_tools.cli.utils import issue_state_change_for_service_shim
+from paasta_tools.cli.utils import mark_for_deployment_shim
+from paasta_tools.cli.utils import rollback_deployment_shim
 from paasta_tools.cli.utils import run_interactive_cli
 from paasta_tools.cli.utils import select_k8s_secret_namespace
 from paasta_tools.cli.utils import verify_instances
+from paasta_tools.deployment_utils import RollbackStatus
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
+from paasta_tools.utils import DeploymentVersion
 
 
 @patch("socket.gethostbyname_ex", autospec=True)
@@ -472,4 +477,50 @@ def test_run_interactive_cli(mock_pty, mock_shutil):
             "-c",
             "export SHELL=/bin/bash;export TERM=xterm-256color;stty columns 120 rows 50;exec kubectl exec foobar",
         ]
+    )
+
+
+@patch("paasta_tools.cli.utils.DeploymentTriggerMsg", autospec=True)
+@patch("paasta_tools.cli.utils.get_paasta_oapi_client_with_auth", autospec=True)
+@patch("paasta_tools.cli.utils.use_api_based_deploy_actions", autospec=True)
+def test_mark_for_deployment_shim_via_api(mock_use_api, mock_get_client, mock_msg):
+    mock_use_api.return_value = True
+    assert mark_for_deployment_shim("git_url", "dg", "svc", "abc123", "v1") == 0
+    mock_msg.assert_called_once_with(git_sha="abc123", image_version="v1")
+    mock_get_client.return_value.service.trigger_deployment.assert_called_once_with(
+        "svc", "dg", mock_msg.return_value
+    )
+
+
+@patch("paasta_tools.cli.utils.DeploymentRollbackMsg", autospec=True)
+@patch("paasta_tools.cli.utils.get_paasta_oapi_client_with_auth", autospec=True)
+@patch("paasta_tools.cli.utils.use_api_based_deploy_actions", autospec=True)
+def test_rollback_deployment_shim_via_api(mock_use_api, mock_get_client, mock_msg):
+    mock_use_api.return_value = True
+    mock_get_client.return_value.service.rollback_deployment.return_value.status = 0
+    version = DeploymentVersion(sha="abc", image_version="v1")
+    from_version = DeploymentVersion(sha="def", image_version="v2")
+    assert (
+        rollback_deployment_shim("git_url", "dg", "svc", version, from_version)
+        == RollbackStatus.OK
+    )
+    mock_msg.assert_called_once_with(
+        git_sha="abc",
+        image_version="v1",
+        previous_git_sha="def",
+        previous_image_version="v2",
+    )
+    mock_get_client.return_value.service.rollback_deployment.assert_called_once_with(
+        "svc", "dg", mock_msg.return_value
+    )
+
+
+@patch("paasta_tools.cli.utils.get_paasta_oapi_client_with_auth", autospec=True)
+@patch("paasta_tools.cli.utils.use_api_based_deploy_actions", autospec=True)
+def test_issue_state_change_for_service_shim_via_api(mock_use_api, mock_get_client):
+    mock_use_api.return_value = True
+    service_config = mock.Mock(service="svc", instance="main")
+    issue_state_change_for_service_shim(service_config, "bounce-key", "stop")
+    mock_get_client.return_value.service.instance_set_state.assert_called_once_with(
+        "svc", "main", "stop", push_tags=True
     )

@@ -51,7 +51,12 @@ from paasta_tools.cassandracluster_tools import load_cassandracluster_instance_c
 from paasta_tools.cassandraclustereks_tools import (
     load_cassandraclustereks_instance_config,
 )
+from paasta_tools.cli.authentication import get_pod_identity_auth_token
 from paasta_tools.cli.authentication import get_sso_auth_token
+from paasta_tools.deployment_utils import RollbackStatus
+from paasta_tools.deployment_utils import issue_state_change_for_service
+from paasta_tools.deployment_utils import mark_for_deployment
+from paasta_tools.deployment_utils import rollback_deployment
 from paasta_tools.eks_tools import EksDeploymentConfig
 from paasta_tools.eks_tools import load_eks_service_config
 from paasta_tools.flink_tools import load_flink_instance_config
@@ -66,11 +71,15 @@ from paasta_tools.nrtsearchserviceeks_tools import (
     load_nrtsearchserviceeks_instance_config,
 )
 from paasta_tools.paasta_service_config_loader import PaastaServiceConfigLoader
+from paasta_tools.paastaapi.exceptions import ApiException
+from paasta_tools.paastaapi.model.deployment_rollback_msg import DeploymentRollbackMsg
+from paasta_tools.paastaapi.model.deployment_trigger_msg import DeploymentTriggerMsg
 from paasta_tools.tron_tools import load_tron_instance_config
 from paasta_tools.utils import DEFAULT_SOA_DIR
 from paasta_tools.utils import INSTANCE_TYPE_TO_K8S_NAMESPACE
 from paasta_tools.utils import INSTANCE_TYPES
 from paasta_tools.utils import PAASTA_K8S_INSTANCE_TYPES
+from paasta_tools.utils import DeploymentVersion
 from paasta_tools.utils import InstanceConfig
 from paasta_tools.utils import PaastaColors
 from paasta_tools.utils import SystemPaastaConfig
@@ -1069,16 +1078,34 @@ def verify_instances(
     return misspelled_instances
 
 
+def use_api_based_deploy_actions() -> bool:
+    """Checks environment variable indicating to use APIs to perform deploy actions"""
+    return bool(os.getenv("PAASTA_DEPLOY_VIA_API"))
+
+
+def in_ci_environment() -> bool:
+    """Checks if we are running in a Jenkins executor. Should probably
+    be adapted to support other CI environments too, but this is
+    what we need for the time being.
+    """
+    return all(os.getenv(v) for v in ("JENKINS_URL", "BUILD_URL", "JOB_NAME"))
+
+
 def get_paasta_oapi_client_with_auth(
     cluster: str = None,
     system_paasta_config: SystemPaastaConfig = None,
     http_res: bool = False,
 ) -> Optional[PaastaOApiClient]:
+    auth_token = (
+        get_pod_identity_auth_token()
+        if in_ci_environment()
+        else get_sso_auth_token(paasta_apis=True)
+    )
     return get_paasta_oapi_client(
         cluster=cluster,
         system_paasta_config=system_paasta_config,
         http_res=http_res,
-        auth_token=get_sso_auth_token(paasta_apis=True),
+        auth_token=auth_token,
     )
 
 
@@ -1113,4 +1140,88 @@ def parse_error(body: str) -> str:
         body_object.get("reason")
         or body_object.get("message")
         or json.dumps(body_object, indent=4)
+    )
+
+
+def mark_for_deployment_shim(
+    git_url: str,
+    deploy_group: str,
+    service: str,
+    commit: str,
+    image_version: str | None = None,
+) -> int:
+    if not use_api_based_deploy_actions():
+        return mark_for_deployment(
+            git_url=git_url,
+            deploy_group=deploy_group,
+            service=service,
+            commit=commit,
+            image_version=image_version,
+        )
+    try:
+        client = get_paasta_oapi_client_with_auth()
+        client.service.trigger_deployment(
+            service,
+            deploy_group,
+            DeploymentTriggerMsg(
+                git_sha=commit,
+                image_version=image_version,
+            ),
+        )
+        return 0
+    except ApiException as e:
+        log.error(f"Error calling deployment APIs ({e.status}): {e.body}")
+    return 1
+
+
+def rollback_deployment_shim(
+    git_url: str,
+    deploy_group: str,
+    service: str,
+    version: DeploymentVersion,
+    from_version: DeploymentVersion,
+) -> RollbackStatus:
+    if not use_api_based_deploy_actions():
+        return rollback_deployment(
+            git_url=git_url,
+            deploy_group=deploy_group,
+            service=service,
+            version=version,
+            from_version=from_version,
+        )
+    try:
+        client = get_paasta_oapi_client_with_auth()
+        response = client.service.rollback_deployment(
+            service,
+            deploy_group,
+            DeploymentRollbackMsg(
+                git_sha=version.sha,
+                image_version=version.image_version,
+                previous_git_sha=from_version.sha,
+                previous_image_version=from_version.image_version,
+            ),
+        )
+        return RollbackStatus(response.status)
+    except ApiException as e:
+        log.error(f"Error calling deployment APIs ({e.status}): {e.body}")
+    return RollbackStatus.FAILED_MARK
+
+
+def issue_state_change_for_service_shim(
+    service_config: InstanceConfig,
+    force_bounce: str,
+    desired_state: str,
+) -> None:
+    if not use_api_based_deploy_actions():
+        return issue_state_change_for_service(
+            service_config=service_config,
+            force_bounce=force_bounce,
+            desired_state=desired_state,
+        )
+    client = get_paasta_oapi_client_with_auth()
+    client.service.instance_set_state(
+        service_config.service,
+        service_config.instance,
+        desired_state,
+        push_tags=True,
     )
