@@ -1,3 +1,20 @@
+paasta-tools (1.68.0) jammy; urgency=medium
+
+  * 1.68.0 tagged with 'make release'
+    Commit: Teach check-rollback-status how to check multiple commits
+    (#4441)  So that we can quickly pass it all the commits being
+    deployed rather than shelling out N times :p
+
+ -- Luis Perez <luisp@yelp.com>  Thu, 10 Dec 2026 12:46:46 -0800
+
+paasta-tools (1.67.1) jammy; urgency=medium
+
+  * 1.67.1 tagged with 'make release'
+    Commit: Revert "update dulwich to latest version" (#4446)  This
+    reverts commit 079042eac403b58877b97a27991c7ef914bb6720.
+
+ -- Matteo Piano <mpiano@yelp.com>  Thu, 10 Dec 2026 09:41:27 -0800
+
 paasta-tools (1.67.0) jammy; urgency=medium
 
   * 1.67.0 tagged with 'make release'

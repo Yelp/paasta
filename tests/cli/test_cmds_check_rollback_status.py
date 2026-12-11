@@ -15,7 +15,7 @@ def fake_args():
     return SimpleNamespace(
         service="test_service",
         deploy_group="prod.main",
-        commit=FAKE_SHA,
+        commit=[FAKE_SHA],
         soa_dir="/nail/etc/services",
     )
 
@@ -133,3 +133,31 @@ def test_image_version_in_tag(fake_args, capsys):
         assert paasta_check_rollback_status(fake_args) == 1
         captured = capsys.readouterr()
         assert "ROLLED BACK" in captured.out
+
+
+def test_multiple_commits(fake_args, capsys):
+    other_sha = "def456" * 7
+    rolled_back_sha = "fed987" * 7
+    fake_args.commit = [FAKE_SHA, other_sha, rolled_back_sha]
+    with patch(
+        "paasta_tools.cli.cmds.check_rollback_status.validate_service_name",
+        autospec=True,
+    ), patch(
+        "paasta_tools.cli.cmds.check_rollback_status.get_git_url",
+        autospec=True,
+        return_value="git@git.yelpcorp.com:services/test_service",
+    ), patch(
+        "paasta_tools.cli.cmds.check_rollback_status.list_remote_refs",
+        autospec=True,
+        return_value={
+            "refs/tags/paasta-prod.main-20260420T130000-rollback": rolled_back_sha,
+        },
+    ) as mock_list_remote_refs:
+        assert paasta_check_rollback_status(fake_args) == 1
+        assert mock_list_remote_refs.call_count == 1
+        # every commit is reported, and only the tagged one as rolled back
+        lines = capsys.readouterr().out.splitlines()
+        for sha in (FAKE_SHA, other_sha):
+            assert any(sha in line and "OK" in line for line in lines)
+        assert any(rolled_back_sha in line and "ROLLED BACK" in line for line in lines)
+        assert not any(rolled_back_sha in line and "OK" in line for line in lines)
