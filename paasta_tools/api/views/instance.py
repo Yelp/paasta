@@ -19,6 +19,7 @@ import asyncio
 import logging
 import re
 import traceback
+from datetime import datetime
 from typing import Any
 from typing import Dict
 from typing import List
@@ -35,6 +36,8 @@ from paasta_tools.api import settings
 from paasta_tools.api.views.exception import ApiFailure
 from paasta_tools.async_utils import run_sync
 from paasta_tools.cli.cmds.status import get_actual_deployments
+from paasta_tools.cli.utils import INSTANCE_TYPE_HANDLERS
+from paasta_tools.deployment_utils import issue_state_change_for_service
 from paasta_tools.instance import kubernetes as pik
 from paasta_tools.mesos_tools import get_all_frameworks as get_all_mesos_frameworks
 from paasta_tools.utils import PAASTA_K8S_INSTANCE_TYPES
@@ -42,6 +45,7 @@ from paasta_tools.utils import DeploymentVersion
 from paasta_tools.utils import NoConfigurationForServiceError
 from paasta_tools.utils import TimeoutError
 from paasta_tools.utils import compose_job_id
+from paasta_tools.utils import format_timestamp
 from paasta_tools.utils import validate_service_instance
 
 log = logging.getLogger(__name__)
@@ -234,12 +238,11 @@ def instance_status(
 @view_config(
     route_name="service.instance.set_state", request_method="POST", renderer="json"
 )
-def instance_set_state(
-    request,
-) -> None:
+def instance_set_state(request) -> None:
     service = request.swagger_data.get("service")
     instance = request.swagger_data.get("instance")
     desired_state = request.swagger_data.get("desired_state")
+    push_tags = request.swagger_data.get("push_tags", False)
 
     try:
         instance_type = validate_service_instance(
@@ -255,6 +258,24 @@ def instance_set_state(
     except Exception:
         error_message = traceback.format_exc()
         raise ApiFailure(error_message, 500)
+
+    if push_tags:
+        # TODO: remove once proper auth in place
+        raise ApiFailure("API not yet available", 403)
+        git_desired_state = "start" if desired_state == "restart" else desired_state
+        service_config = INSTANCE_TYPE_HANDLERS[instance_type].loader(
+            service=service,
+            cluster=settings.cluster,
+            instance=instance,
+            soa_dir=settings.soa_dir,
+            load_deployments=False,
+        )
+        issue_state_change_for_service(
+            service_config=service_config,
+            force_bounce=format_timestamp(datetime.utcnow()),
+            desired_state=git_desired_state,
+        )
+        return
 
     if pik.can_set_state(instance_type):
         try:
