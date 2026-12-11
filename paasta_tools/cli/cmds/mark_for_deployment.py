@@ -1128,7 +1128,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         the rollback, not just self.deploy_group's."""
         # if we haven't previously rolled back during this m-f-d, we shouldn't
         # touch any other deploy groups - this is really just so that we're not
-        # in an inconsistent state if someone decides to ignore an 
+        # in an inconsistent state if someone decides to ignore an
         # auto-rollback and roll-forward AFTER we've marked the rollback
         # ...but function naming is hard!
         if not self.rolled_back_groups:
@@ -1743,13 +1743,13 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             self.trigger("mfd_failed")
             return
 
+        authors_to_notify = (
+            "\n" + self.get_authors()
+            if self.deploy_group_is_set_to_notify("notify_after_mark")
+            else ""
+        )
         self.update_slack_thread(
-            f"Rollback started: marked `{self.old_git_sha[:8]}` for {self.deploy_group}."
-            + (
-                "\n" + self.get_authors()
-                if self.deploy_group_is_set_to_notify("notify_after_mark")
-                else ""
-            )
+            f"Rollback started: marked `{self.old_git_sha[:8]}` for {self.deploy_group}.{authors_to_notify}"
         )
         # we only wait for the deploy group that triggered the rollback to finish rolling back
         self.roll_back_prior_deploy_groups()
