@@ -167,6 +167,28 @@ Because Jenkins will run your build pipeline once per architecture, your ``make 
 should build for the architecture of the host it is currently running on (i.e. not hard-code ``amd64`` or pass
 ``--platform`` as a Docker/Podman CLI flag).
 
+Rolling back earlier deploy groups
+----------------------------------
+
+When a step is rolled back (automatically, or from Slack), PaaSTA also rolls back the deploy groups that ran
+earlier in the pipeline, and any parallel siblings of the step, to the same version.
+A prior group is only rolled back if it is still on the version being rolled back from (according to its deploy tags in git):
+a group that something else has since moved to another version (e.g., a pipelined deploy) is left alone.
+This is configured for the whole service with a top-level key in deploy.yaml:
+
+* ``auto_rollback_prior_deploy_groups`` (boolean, optional): Set to ``false`` to roll back only the deploy group
+  of the step that is rolled back. This can be useful for services that often deploy more than one change at a time, since each deploy
+  rolls back independently. (default: true).
+
+.. sourcecode:: yaml
+
+   # deploy.yaml
+   ---
+   auto_rollback_prior_deploy_groups: false
+   pipeline:
+   - step: prod.canary
+   - step: prod.non_canary
+
 Crashloop auto-rollback
 ------------------------
 
