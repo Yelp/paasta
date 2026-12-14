@@ -36,7 +36,7 @@ from paasta_tools.utils import RollbackTypes
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment_shim", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_deploy_history", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_mark_for_deployment_simple_invocation(
@@ -127,7 +127,7 @@ def test_paasta_rollback_mark_for_deployment_simple_invocation(
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment_shim", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_deploy_history", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_mark_for_deployment_with_image(
@@ -222,7 +222,7 @@ def test_paasta_rollback_mark_for_deployment_with_image(
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment_shim", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_deploy_history", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_with_force(
@@ -306,7 +306,7 @@ def test_paasta_rollback_with_force(
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment_shim", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_deploy_history", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_mark_for_deployment_no_deploy_group_arg(
@@ -381,7 +381,7 @@ def test_paasta_rollback_mark_for_deployment_no_deploy_group_arg(
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment_shim", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_deploy_history", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_mark_for_deployment_all_deploy_groups_arg(
@@ -472,7 +472,7 @@ def test_paasta_rollback_mark_for_deployment_all_deploy_groups_arg(
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment_shim", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_mark_for_deployment_wrong_deploy_group_args(
     mock_can_user_deploy_service,
@@ -499,7 +499,7 @@ def test_paasta_rollback_mark_for_deployment_wrong_deploy_group_args(
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment_shim", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_deploy_history", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_git_sha_was_not_marked_before(
@@ -557,7 +557,7 @@ def test_paasta_rollback_git_sha_was_not_marked_before(
 @patch("paasta_tools.cli.cmds.rollback.list_deploy_groups", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.figure_out_service_name", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_git_url", autospec=True)
-@patch("paasta_tools.cli.cmds.rollback.rollback_deployment", autospec=True)
+@patch("paasta_tools.cli.cmds.rollback.rollback_deployment_shim", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.get_deploy_history", autospec=True)
 @patch("paasta_tools.cli.cmds.rollback.can_user_deploy_service", autospec=True)
 def test_paasta_rollback_mark_for_deployment_multiple_deploy_group_args(

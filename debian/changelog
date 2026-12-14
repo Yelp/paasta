@@ -1,3 +1,12 @@
+paasta-tools (1.68.3) jammy; urgency=medium
+
+  * 1.68.3 tagged with 'make release'
+    Commit: wire deployment APIs into CLI commands (#4448)  * wire
+    deployment APIs into CLI commands * check for k8s instead of
+    jenkins, fix tests and merge conflicts
+
+ -- Matteo Piano <mpiano@yelp.com>  Mon, 14 Dec 2026 06:17:15 -0800
+
 paasta-tools (1.68.2) jammy; urgency=medium
 
   * 1.68.2 tagged with 'make release'

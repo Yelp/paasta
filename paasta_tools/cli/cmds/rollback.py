@@ -29,11 +29,11 @@ from paasta_tools.cli.cmds.mark_for_deployment import get_deploy_info
 from paasta_tools.cli.utils import figure_out_service_name
 from paasta_tools.cli.utils import lazy_choices_completer
 from paasta_tools.cli.utils import list_deploy_groups
+from paasta_tools.cli.utils import rollback_deployment_shim
 from paasta_tools.cli.utils import validate_full_git_sha
 from paasta_tools.cli.utils import validate_given_deploy_groups
 from paasta_tools.deployment_utils import RollbackStatus
 from paasta_tools.deployment_utils import get_currently_deployed_version
-from paasta_tools.deployment_utils import rollback_deployment
 from paasta_tools.metrics import metrics_lib
 from paasta_tools.slack import get_slack_client
 from paasta_tools.utils import DEFAULT_SOA_DIR
@@ -351,7 +351,7 @@ def paasta_rollback(args: argparse.Namespace) -> int:
 
     for deploy_group in deploy_groups:
         rolled_back_from = get_currently_deployed_version(service, deploy_group)
-        rollback_status = rollback_deployment(
+        rollback_status = rollback_deployment_shim(
             git_url=git_url,
             service=service,
             deploy_group=deploy_group,

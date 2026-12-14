@@ -184,8 +184,12 @@ def test_paasta_mark_for_deployment_when_verify_image_fails(
 @patch("paasta_tools.cli.cmds.mark_for_deployment._log_audit", autospec=True)
 @patch("paasta_tools.cli.cmds.mark_for_deployment.get_slack_client", autospec=True)
 @patch("paasta_tools.cli.cmds.mark_for_deployment.validate_service_name", autospec=True)
-@patch("paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment", autospec=True)
-@patch("paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment", autospec=True)
+@patch(
+    "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment_shim", autospec=True
+)
+@patch(
+    "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim", autospec=True
+)
 @patch(
     "paasta_tools.cli.cmds.mark_for_deployment.MarkForDeploymentProcess.do_wait_for_deployment",
     autospec=True,
@@ -342,7 +346,9 @@ def test_paasta_mark_for_deployment_with_good_rollback(
 @patch("paasta_tools.cli.cmds.mark_for_deployment._log_audit", autospec=True)
 @patch("paasta_tools.remote_git.get_authors", autospec=True)
 @patch("paasta_tools.cli.cmds.mark_for_deployment.get_slack_client", autospec=True)
-@patch("paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment", autospec=True)
+@patch(
+    "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim", autospec=True
+)
 @patch(
     "paasta_tools.cli.cmds.mark_for_deployment.wait_for_deployment",
     new_callable=AsyncMock,
@@ -397,7 +403,9 @@ def test_MarkForDeployProcess_handles_wait_for_deployment_failure(
 )
 @patch("paasta_tools.remote_git.get_authors", autospec=True)
 @patch("paasta_tools.cli.cmds.mark_for_deployment.get_slack_client", autospec=True)
-@patch("paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment", autospec=True)
+@patch(
+    "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim", autospec=True
+)
 @patch(
     "paasta_tools.cli.cmds.mark_for_deployment.wait_for_deployment",
     new_callable=AsyncMock,
@@ -540,7 +548,9 @@ def test_MarkForDeployProcess_get_authors_falls_back_to_current_deploy_group(
 )
 @patch("paasta_tools.remote_git.get_authors", autospec=True)
 @patch("paasta_tools.cli.cmds.mark_for_deployment.get_slack_client", autospec=True)
-@patch("paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment", autospec=True)
+@patch(
+    "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim", autospec=True
+)
 @patch(
     "paasta_tools.cli.cmds.mark_for_deployment.wait_for_deployment",
     new_callable=AsyncMock,
@@ -595,7 +605,9 @@ def test_MarkForDeployProcess_handles_wait_for_deployment_cancelled(
 @patch("paasta_tools.remote_git.get_authors", autospec=True)
 @patch("paasta_tools.cli.cmds.mark_for_deployment.Thread", autospec=True)
 @patch("paasta_tools.cli.cmds.mark_for_deployment.get_slack_client", autospec=True)
-@patch("paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment", autospec=True)
+@patch(
+    "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim", autospec=True
+)
 @patch(
     "paasta_tools.cli.cmds.mark_for_deployment.wait_for_deployment",
     new_callable=AsyncMock,
@@ -647,7 +659,9 @@ def test_MarkForDeployProcess_skips_wait_for_deployment_when_block_is_False(
 )
 @patch("paasta_tools.remote_git.get_authors", autospec=True)
 @patch("paasta_tools.cli.cmds.mark_for_deployment.get_slack_client", autospec=True)
-@patch("paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment", autospec=True)
+@patch(
+    "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim", autospec=True
+)
 @patch(
     "paasta_tools.cli.cmds.mark_for_deployment.wait_for_deployment",
     new_callable=AsyncMock,
@@ -728,7 +742,7 @@ class WrappedMarkForDeploymentProcess(mark_for_deployment.MarkForDeploymentProce
     autospec=True,
 )
 @patch(
-    "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+    "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim",
     return_value=0,
     autospec=True,
 )
@@ -779,7 +793,7 @@ def test_MarkForDeployProcess_happy_path(
     autospec=True,
 )
 @patch(
-    "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+    "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim",
     return_value=0,
     autospec=True,
 )
@@ -1026,11 +1040,11 @@ def test_MarkForDeployProcess_crashloop_triggers_rollback(
         "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
         autospec=True,
     ), patch(
-        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim",
         autospec=True,
         return_value=0,
     ), patch(
-        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment",
+        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment_shim",
         autospec=True,
         return_value=RollbackStatus.OK,
     ), patch(
@@ -1632,11 +1646,11 @@ def test_MarkForDeployProcess_alertmanager_alert_triggers_rollback(
         "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
         autospec=True,
     ), patch(
-        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim",
         autospec=True,
         return_value=0,
     ), patch(
-        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment",
+        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment_shim",
         autospec=True,
         return_value=RollbackStatus.OK,
     ), patch(
@@ -1842,7 +1856,7 @@ def test_MarkForDeployProcess_alertmanager_dry_run_does_not_rollback(
         "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
         autospec=True,
     ), patch(
-        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim",
         autospec=True,
         return_value=0,
     ), patch(
@@ -2433,7 +2447,7 @@ def _run_start_rollback(
         "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
         autospec=True,
     ), patch(
-        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment",
+        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment_shim",
         autospec=True,
         return_value=RollbackStatus.OK,
         side_effect=rollback_statuses,
@@ -2673,7 +2687,7 @@ def mock_get_instance_configs():
 @fixture
 def mock_mark_for_deployment():
     with patch(
-        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim",
         autospec=True,
         return_value=0,
     ) as mark_for_deployment:
@@ -3000,7 +3014,7 @@ def _run_start_deploy_after_rollback(
         "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
         autospec=True,
     ), patch(
-        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim",
         autospec=True,
         return_value=0,
         side_effect=mark_return_codes,
