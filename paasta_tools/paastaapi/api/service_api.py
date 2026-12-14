@@ -1118,6 +1118,7 @@ class ServiceApi(object):
                 desired_state (str): Desired state
 
             Keyword Args:
+                push_tags (bool): Perform git tagging operations in backend. [optional]
                 _return_http_data_only (bool): response data without head status
                     code and headers. Default is True.
                 _preload_content (bool): if False, the urllib3.HTTPResponse object
@@ -1184,6 +1185,7 @@ class ServiceApi(object):
                     'service',
                     'instance',
                     'desired_state',
+                    'push_tags',
                 ],
                 'required': [
                     'service',
@@ -1209,16 +1211,20 @@ class ServiceApi(object):
                         (str,),
                     'desired_state':
                         (str,),
+                    'push_tags':
+                        (bool,),
                 },
                 'attribute_map': {
                     'service': 'service',
                     'instance': 'instance',
                     'desired_state': 'desired_state',
+                    'push_tags': 'push_tags',
                 },
                 'location_map': {
                     'service': 'path',
                     'instance': 'path',
                     'desired_state': 'path',
+                    'push_tags': 'query',
                 },
                 'collection_format_map': {
                 }
