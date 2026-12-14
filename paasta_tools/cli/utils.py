@@ -1083,12 +1083,11 @@ def use_api_based_deploy_actions() -> bool:
     return bool(os.getenv("PAASTA_DEPLOY_VIA_API"))
 
 
-def in_ci_environment() -> bool:
-    """Checks if we are running in a Jenkins executor. Should probably
-    be adapted to support other CI environments too, but this is
-    what we need for the time being.
-    """
-    return all(os.getenv(v) for v in ("JENKINS_URL", "BUILD_URL", "JOB_NAME"))
+def in_kubernetes_pod() -> bool:
+    """Checks if we are running inside a Kubernetes pod (likely a Jenkins executor)"""
+    return all(
+        os.getenv(v) for v in ("KUBERNETES_SERVICE_HOST", "AWS_WEB_IDENTITY_TOKEN_FILE")
+    )
 
 
 def get_paasta_oapi_client_with_auth(
@@ -1098,7 +1097,7 @@ def get_paasta_oapi_client_with_auth(
 ) -> Optional[PaastaOApiClient]:
     auth_token = (
         get_pod_identity_auth_token()
-        if in_ci_environment()
+        if in_kubernetes_pod()
         else get_sso_auth_token(paasta_apis=True)
     )
     return get_paasta_oapi_client(

@@ -2246,7 +2246,7 @@ def _run_start_rollback(
         "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
         autospec=True,
     ), patch(
-        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment",
+        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment_shim",
         autospec=True,
         return_value=RollbackStatus.OK,
         side_effect=rollback_statuses,
@@ -2486,7 +2486,7 @@ def mock_get_instance_configs():
 @fixture
 def mock_mark_for_deployment():
     with patch(
-        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim",
         autospec=True,
         return_value=0,
     ) as mark_for_deployment:
@@ -2813,7 +2813,7 @@ def _run_start_deploy_after_rollback(
         "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
         autospec=True,
     ), patch(
-        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim",
         autospec=True,
         return_value=0,
         side_effect=mark_return_codes,

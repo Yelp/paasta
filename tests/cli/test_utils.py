@@ -33,6 +33,7 @@ from paasta_tools.cli.utils import verify_instances
 from paasta_tools.deployment_utils import RollbackStatus
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
 from paasta_tools.utils import DeploymentVersion
+from paasta_tools.utils import InstanceConfig
 
 
 @patch("socket.gethostbyname_ex", autospec=True)
@@ -519,7 +520,7 @@ def test_rollback_deployment_shim_via_api(mock_use_api, mock_get_client, mock_ms
 @patch("paasta_tools.cli.utils.use_api_based_deploy_actions", autospec=True)
 def test_issue_state_change_for_service_shim_via_api(mock_use_api, mock_get_client):
     mock_use_api.return_value = True
-    service_config = mock.Mock(service="svc", instance="main")
+    service_config = mock.MagicMock(service="svc", instance="main", spec=InstanceConfig)
     issue_state_change_for_service_shim(service_config, "bounce-key", "stop")
     mock_get_client.return_value.service.instance_set_state.assert_called_once_with(
         "svc", "main", "stop", push_tags=True
