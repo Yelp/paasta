@@ -14,6 +14,7 @@
 import asyncio
 import importlib.metadata
 import os
+import threading
 from unittest import mock
 from unittest.mock import ANY
 from unittest.mock import AsyncMock
@@ -26,7 +27,9 @@ from botocore.exceptions import EndpointConnectionError
 from pytest import fixture
 from pytest import raises
 from slackclient import SlackClient
+from sticht.rollbacks.base import AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
 from sticht.rollbacks.slo import SLOWatcher
+from sticht.rollbacks.sources.alertmanager import AlertManagerWatcher
 
 from paasta_tools import utils
 from paasta_tools.cli.cmds import mark_for_deployment
@@ -2148,6 +2151,247 @@ def test_MarkForDeployProcess_deploys_when_recording_fails():
 
     mock_put_item.assert_called_once()
     assert mfdp.state == "_begin"
+
+
+@fixture
+def mock_get_instance_configs():
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
+        autospec=True,
+    ) as get_instance_configs:
+        yield get_instance_configs
+
+
+@fixture
+def mock_mark_for_deployment():
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+        autospec=True,
+        return_value=0,
+    ) as mark_for_deployment:
+        yield mark_for_deployment
+
+
+@fixture
+def mock_do_wait_for_deployment():
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.MarkForDeploymentProcess.do_wait_for_deployment",
+        autospec=True,
+    ) as do_wait_for_deployment:
+        yield do_wait_for_deployment
+
+
+def make_mfdp_for_alert_gate(
+    block=True, alertmanager_rollback=True, preexisting_alerts=True
+):
+    mfdp = WrappedMarkForDeploymentProcess(
+        service="service",
+        deploy_info={
+            "pipeline": [
+                {"step": "deploy_group", "alertmanager_rollback": alertmanager_rollback}
+            ]
+        },
+        deploy_group="deploy_group",
+        commit="commit",
+        old_git_sha="old_git_sha",
+        git_url="git_url",
+        auto_rollback=False,
+        block=block,
+        soa_dir="soa_dir",
+        timeout=3600,
+        warn_pct=50,
+        auto_certify_delay=None,
+        auto_abandon_delay=600,
+        auto_rollback_delay=30,
+        authors=None,
+    )
+    preexisting_alerts_checked = mock.create_autospec(threading.Event, instance=True)
+    preexisting_alerts_checked.wait.return_value = True
+    mfdp.alertmanager_watcher = mock.Mock(
+        spec=AlertManagerWatcher,
+        preexisting_alerts_checked=preexisting_alerts_checked,
+        has_preexisting_alerts=preexisting_alerts,
+        active_alerts=set(),
+        preexisting_alert_names={"OldAlert"} if preexisting_alerts else set(),
+    )
+    return mfdp
+
+
+@pytest.mark.parametrize(
+    "block,alertmanager_rollback,expected",
+    [
+        # --wait-for-deployment and alertmanager rollbacks are both on
+        (True, True, True),
+        # Nobody is watching to click proceed without --wait-for-deployment
+        (False, True, False),
+        # Alertmanager rollbacks are off
+        (True, False, False),
+        # Neither is on
+        (False, False, False),
+    ],
+)
+def test_alert_gate_enabled(
+    block,
+    alertmanager_rollback,
+    expected,
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+):
+    mfdp = make_mfdp_for_alert_gate(
+        block=block, alertmanager_rollback=alertmanager_rollback
+    )
+
+    assert mfdp.preexisting_alert_gate_enabled() is expected
+    assert (
+        AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE in mfdp.machine.states
+    ) is expected
+
+
+def test_alert_gate_holds_deploy_until_proceed_is_clicked(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_mark_for_deployment,
+    mock_do_wait_for_deployment,
+):
+    mfdp = make_mfdp_for_alert_gate()
+
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+
+    assert mfdp.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
+    assert "proceed" in mfdp.get_available_buttons()
+
+    mfdp.trigger("proceed_button_clicked")
+
+    assert mfdp.state_history == [
+        AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE,
+        "start_deploy",
+        "deploying",
+    ]
+
+
+def test_alert_gate_releases_when_alerts_clear(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_mark_for_deployment,
+    mock_do_wait_for_deployment,
+):
+    mfdp = make_mfdp_for_alert_gate()
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+
+    mfdp.preexisting_alerts_cleared_callback()
+
+    assert mfdp.state == "deploying"
+
+
+def test_alert_gate_does_not_hold_deploy_without_preexisting_alerts(
+    mock_periodically_update_slack, mock_get_instance_configs
+):
+    mfdp = make_mfdp_for_alert_gate(preexisting_alerts=False)
+
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+
+    assert mfdp.state == "_begin"
+
+
+@fixture
+def mock_start_slo_watcher_threads():
+    with patch.object(
+        WrappedMarkForDeploymentProcess, "start_slo_watcher_threads"
+    ) as start_slo_watcher_threads:
+        yield start_slo_watcher_threads
+
+
+def test_slo_watchers_start_at_init_without_the_alert_gate(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_start_slo_watcher_threads,
+):
+    make_mfdp_for_alert_gate(block=False)
+
+    mock_start_slo_watcher_threads.assert_called_once_with("service", "soa_dir")
+
+
+def test_slo_watchers_do_not_start_while_held_at_the_alert_gate(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_start_slo_watcher_threads,
+):
+    mfdp = make_mfdp_for_alert_gate()
+
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+
+    assert mfdp.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
+    mock_start_slo_watcher_threads.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "release", ["proceed_button_clicked", "preexisting_alerts_cleared"]
+)
+def test_slo_watchers_start_once_the_alert_gate_is_released(
+    release,
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_mark_for_deployment,
+    mock_do_wait_for_deployment,
+    mock_start_slo_watcher_threads,
+):
+    mfdp = make_mfdp_for_alert_gate()
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+
+    mfdp.trigger(release)
+
+    mock_start_slo_watcher_threads.assert_called_once_with("service", "soa_dir")
+
+
+def test_slo_watchers_start_when_there_are_no_preexisting_alerts(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_mark_for_deployment,
+    mock_do_wait_for_deployment,
+    mock_start_slo_watcher_threads,
+):
+    mfdp = make_mfdp_for_alert_gate(preexisting_alerts=False)
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+    mock_start_slo_watcher_threads.assert_not_called()
+
+    mfdp.trigger("start_deploy")
+
+    mock_start_slo_watcher_threads.assert_called_once_with("service", "soa_dir")
+
+
+def test_slo_watchers_never_start_if_the_alert_gate_times_out(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_start_slo_watcher_threads,
+):
+    mfdp = make_mfdp_for_alert_gate()
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+
+    mfdp.trigger("preexisting_alert_gate_timed_out")
+
+    assert mfdp.state == "deploy_cancelled"
+    mock_start_slo_watcher_threads.assert_not_called()
+
+
+def test_new_alert_at_alert_gate_does_not_start_a_rollback_countdown(
+    mock_periodically_update_slack, mock_get_instance_configs
+):
+    mfdp = make_mfdp_for_alert_gate()
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+
+    # Nothing has been deployed yet, so there's nothing to roll back
+    mfdp.trigger("alertmanager_started_failing")
+
+    assert mfdp.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
+    assert not mfdp.is_auto_rollback_countdown_running()
+
+
+def test_get_button_text_proceed(
+    mock_periodically_update_slack, mock_get_instance_configs
+):
+    mfdp = make_mfdp_for_alert_gate()
+
+    assert mfdp.get_button_text("proceed", is_active=False).endswith("anyway :warning:")
 
 
 def make_dm_process(authors):
