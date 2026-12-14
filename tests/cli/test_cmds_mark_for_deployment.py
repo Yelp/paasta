@@ -1439,11 +1439,11 @@ def test_MarkForDeployProcess_timeout_triggers_rollback(
             raise TimeoutError
 
     with patch(
-        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim",
         autospec=True,
         return_value=0,
     ), patch(
-        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment",
+        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment_shim",
         autospec=True,
         return_value=RollbackStatus.OK,
     ), patch(
