@@ -179,6 +179,9 @@
         "slack_notify": {
             "type": "boolean"
         },
+        "auto_rollback_prior_deploy_groups": {
+            "type": "boolean"
+        },
         "allow_no_verify_deploy": {
             "type": "boolean"
         },
