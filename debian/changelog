@@ -1,3 +1,27 @@
+paasta-tools (1.68.1) jammy; urgency=medium
+
+  * 1.68.1 tagged with 'make release'
+    Commit: Supporting previous deploy group for rollback (#4428)  *
+    adding previous deploy groups to the mfd process  * fixing broken
+    test  * refactoring and resolving comments  * refactoring - adding a
+    toggle for previous deploy group rollback and resolving comments  *
+    making deploy top level flag  * Renaming output messages  *
+    resolving comments, adding matching on sha  * resolving comments  *
+    resolving claude comments  * resolving further claude comments  *
+    refactoring on_enter_start_rollback()  * refactoring the message
+    output to trim it down  * Update
+    paasta_tools/cli/cmds/mark_for_deployment.py  Co-authored-by: Luis
+    Pérez <luisp@yelp.com>  * Extract authors_to_notify in
+    on_enter_start_rollback  Pull the conditional "authors to notify"
+    Slack suffix into a named variable (review nit on #4428) and strip a
+    trailing space the whitespace hook flagged in a comment. No behavior
+    change. ---------  Co-authored-by: mbrankin
+    <mbrankin@cm2pxfyy7m.home> Co-authored-by: mbrankin
+    <mbrankin@cm2pxfyy7m.y.yelp> Co-authored-by: Luis Pérez
+    <luisp@yelp.com>
+
+ -- Matthew Brankin <mbrankin@yelp.com>  Mon, 14 Dec 2026 02:51:30 -0800
+
 paasta-tools (1.68.0) jammy; urgency=medium
 
   * 1.68.0 tagged with 'make release'
