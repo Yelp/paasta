@@ -2746,7 +2746,7 @@ class SystemPaastaConfig:
         )
 
     def get_enable_crashloop_auto_rollback(self) -> bool:
-        return self.config_dict.get("enable_crashloop_auto_rollback", False)
+        return self.config_dict.get("enable_crashloop_auto_rollback", True)
 
     def get_min_restarts_for_crashloop_rollback(self) -> int:
         return self.config_dict.get("min_restarts_for_crashloop_rollback", 2)
@@ -2755,7 +2755,7 @@ class SystemPaastaConfig:
         return self.config_dict.get("crashloop_rollback_percentage_threshold", 1.0)
 
     def get_auto_rollback_on_timeout(self) -> bool:
-        return self.config_dict.get("auto_rollback_on_timeout", False)
+        return self.config_dict.get("auto_rollback_on_timeout", True)
 
     def get_spark_k8s_role(self) -> str:
         return self.config_dict.get("spark_k8s_role", "spark")

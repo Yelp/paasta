@@ -942,10 +942,11 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             "crashloop_rollback_percentage_threshold",
             system_paasta_config.get_crashloop_rollback_percentage_threshold(),
         )
-        # whether timeout-based auto-rollbacks are configured for this step. Like crashloop_auto_rollback_available,
+        # whether timeout-based auto-rollbacks are configured for this service (unlike crashloop auto-rollbacks, this
+        # is a top-level deploy.yaml setting rather than a per-step one). Like crashloop_auto_rollback_available,
         # this never changes during the deploy: the Slack buttons toggle timeout_auto_rollback_enabled instead
         self.timeout_auto_rollback_available: bool = (
-            self._get_deploy_group_config(
+            self.deploy_info.get(
                 "auto_rollback_on_timeout",
                 system_paasta_config.get_auto_rollback_on_timeout(),
             )
@@ -1532,8 +1533,9 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                 cancelled_reason=TIMEOUT_ROLLBACK_COUNTDOWN_REASON.cancelled_reason,
             ),
         }
-        # if it isn't going to roll back (or already has), a timeout will cancel the deploy.
-        # This must come after the transition above: the first one whose conditions pass wins
+        # fallback: if the timeout won't start a rollback (it's turned off, there's nothing to roll back to, or
+        # we're already rolling back), cancel the deploy instead.
+        # NOTE: this must stay below the transition above, since the first transition whose conditions pass wins
         yield {
             "source": [s for s in self.states() if not self.is_terminal_state(s)],
             "dest": "deploy_cancelled",
@@ -1559,8 +1561,8 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             "Automatic SLO, AlertManager, crashloop and timeout rollbacks disabled for this deploy. "
             "To disable this permanently, edit `deploy.yaml` and set `auto_rollback: false` (for SLO-triggered rollbacks) "
             "+ `alertmanager_rollback: false` (for AlertManager-triggered rollbacks) "
-            "+ `enable_crashloop_auto_rollback: false` (for crashloop-triggered rollbacks) "
-            f"+ `auto_rollback_on_timeout: false` (for timeout-triggered rollbacks) for the `{self.deploy_group}` step."
+            f"+ `enable_crashloop_auto_rollback: false` (for crashloop-triggered rollbacks) for the `{self.deploy_group}` step, "
+            "and set `auto_rollback_on_timeout: false` (for timeout-triggered rollbacks) at the top level."
         )
         self.update_slack_status(message)
         self.update_slack_thread(message)
@@ -1588,8 +1590,8 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             "Will watch for failures and rollback when necessary. "
             "To set this permanently, edit `deploy.yaml` and set `auto_rollback: true` (for SLO-triggered rollbacks) "
             "+ `alertmanager_rollback: true` (for AlertManager-triggered rollbacks) "
-            "+ `enable_crashloop_auto_rollback: true` (for crashloop-triggered rollbacks) "
-            f"+ `auto_rollback_on_timeout: true` (for timeout-triggered rollbacks) for the `{self.deploy_group}` step."
+            f"+ `enable_crashloop_auto_rollback: true` (for crashloop-triggered rollbacks) for the `{self.deploy_group}` step, "
+            "and set `auto_rollback_on_timeout: true` (for timeout-triggered rollbacks) at the top level."
         )
         self.update_slack_status(message)
         self.update_slack_thread(message)

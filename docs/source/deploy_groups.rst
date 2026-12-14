@@ -197,7 +197,7 @@ version is persistently crashlooping (or OOMing - anything that restarts the und
 This is configured per deploy_group in deploy.yaml:
 
 * ``enable_crashloop_auto_rollback`` (boolean, optional): Enable or disable crashloop
-  detection for this step.
+  detection for this step. (default: true).
   NOTE: this feature may be enabled or disabled at the PaaSTA cluster-level: this value overrides that state
 
 * ``min_restarts_for_crashloop_rollback`` (integer, optional): Number of container restarts
@@ -230,13 +230,14 @@ across all replicas, something is fundamentally unsafe with the new deployment.
 Timeout auto-rollback
 ---------------------
 
-When ``wait_for_deployment`` is active, PaaSTA can automatically roll back if the new
-version still hasn't finished deploying when the step's ``timeout`` (in seconds, 3 hours by default)
-runs out - e.g., because its Pods never become healthy.
-This is configured per deploy_group in deploy.yaml:
+If ``wait_for_deployment`` is enabled, PaaSTA can roll back automatically when a new
+version doesn't finish deploying before the step's ``timeout`` (default: 3h) runs out
+(e.g., when the new Pods never become healthy).
 
-* ``auto_rollback_on_timeout`` (boolean, optional): Enable or disable timeout-based
-  auto-rollbacks for this step.
+Configure this for the whole service with a top-level key in deploy.yaml:
+
+* ``auto_rollback_on_timeout`` (boolean, optional): Whether to roll back when a step
+  times out. (default: true).
   NOTE: this feature may be enabled or disabled at the PaaSTA cluster-level: this value overrides that state
 
 Once triggered, the rollback countdown starts and can only be cancelled by a human in Slack (by clicking
@@ -247,14 +248,16 @@ By the time the countdown starts, PaaSTA has already stopped waiting for the new
 therefore ends the deploy the same way a timeout does when this is not enabled: the step fails and the new version is
 left marked for deployment.
 
+Either way the step fails: the buttons only decide whether the new version is rolled back.
+
 .. sourcecode:: yaml
 
    # deploy.yaml
    ---
+   auto_rollback_on_timeout: false
    pipeline:
    - step: prod.canary
      trigger_next_step_manually: true
-     auto_rollback_on_timeout: true
    - step: prod.non_canary
 
 Alert Manager auto-rollback
@@ -286,12 +289,19 @@ blips in AlertManager don't cancel an in-progress rollback.
 
 Once triggered, the rollback countdown starts and can only be cancelled by a human in Slack or if the alert resolves during this period.
 
-The "Disable auto rollbacks" Slack button turns off SLO-based, AlertManager-based, crashloop-based and timeout-based
-auto-rollbacks for the current deploy (and cancels every pending rollback countdown); "Enable auto rollbacks" turns
-SLO-based and AlertManager-based auto-rollbacks back on, even if they weren't configured for this step, and turns
-crashloop-based and timeout-based auto-rollbacks back on if they're configured for this step. If AlertManager-based
-auto-rollbacks weren't configured, alerts that are already firing when "Enable auto rollbacks" is clicked are treated
-as pre-existing and ignored.
+The Slack buttons control auto-rollbacks for the current deploy:
+
+* **Disable auto rollbacks**: turns off all auto-rollbacks (SLO, AlertManager, crashloop,
+  and timeout) and cancels any rollback countdowns already in progress.
+* **Enable auto rollbacks**: turns auto-rollbacks back on.
+
+  * SLO and AlertManager auto-rollbacks come back on even if this step doesn't
+    configure them.
+  * Crashloop and timeout auto-rollbacks come back on only if they were enabled when
+    the deploy started.
+
+If this step doesn't configure AlertManager auto-rollbacks, any alerts already firing
+when you click **Enable auto rollbacks** count as pre-existing and are ignored.
 
 Example:
 

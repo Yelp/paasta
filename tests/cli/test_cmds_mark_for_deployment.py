@@ -569,10 +569,10 @@ def test_MarkForDeployProcess_handles_wait_for_deployment_cancelled(
     mfdp = mark_for_deployment.MarkForDeploymentProcess(
         service="service",
         block=True,
-        # auto_rollback only controls SLO-based auto-rollbacks: without auto_rollback_on_timeout, a timeout
+        # auto_rollback only controls SLO-based auto-rollbacks: with auto_rollback_on_timeout turned off, a timeout
         # must still cancel the deploy rather than roll it back
         auto_rollback=True,
-        deploy_info=MagicMock(),
+        deploy_info={"pipeline": [], "auto_rollback_on_timeout": False},
         deploy_group=None,
         commit="abc123512",
         old_git_sha="asgdser23",
@@ -852,7 +852,7 @@ def test_MarkForDeployProcess_get_available_buttons_failing_slos_show_disable_ro
     mock_any_slo_failing.return_value = True
     mfdp = WrappedMarkForDeploymentProcess(
         service="service",
-        deploy_info=MagicMock(),
+        deploy_info={"pipeline": []},
         deploy_group="deploy_group",
         commit="commit",
         old_git_sha="old_git_sha",
@@ -877,7 +877,14 @@ def test_MarkForDeployProcess_get_available_buttons_failing_slos_show_disable_ro
     mock_any_slo_failing.return_value = True
     mfdp = WrappedMarkForDeploymentProcess(
         service="service",
-        deploy_info=MagicMock(),
+        # crashloop and timeout auto-rollbacks are on by default: turn them off so that no kind of auto-rollback
+        # is enabled
+        deploy_info={
+            "auto_rollback_on_timeout": False,
+            "pipeline": [
+                {"step": "deploy_group", "enable_crashloop_auto_rollback": False}
+            ],
+        },
         deploy_group="deploy_group",
         commit="commit",
         old_git_sha="old_git_sha",
@@ -1362,16 +1369,19 @@ def test_log_crashloop_rollback():
     )
 
 
-def _make_timeout_mfdp(step_config=None, old_git_sha="old_git_sha"):
-    """A MarkForDeploymentProcess for the timeout auto-rollback tests, where only the step's config and whether
-    there's a previous version to roll back to vary."""
+def _make_timeout_mfdp(deploy_config=None, old_git_sha="old_git_sha"):
+    """A MarkForDeploymentProcess for the timeout auto-rollback tests, where only the top-level deploy.yaml config
+    and whether there's a previous version to roll back to vary."""
     with patch(
         "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
         autospec=True,
     ):
         return WrappedMarkForDeploymentProcess(
             service="service",
-            deploy_info={"pipeline": [{"step": "deploy_group", **(step_config or {})}]},
+            deploy_info={
+                "pipeline": [{"step": "deploy_group"}],
+                **(deploy_config or {}),
+            },
             deploy_group="deploy_group",
             commit="commit",
             old_git_sha=old_git_sha,
@@ -1389,27 +1399,27 @@ def _make_timeout_mfdp(step_config=None, old_git_sha="old_git_sha"):
 
 
 @pytest.mark.parametrize(
-    "step_config,system_config,old_git_sha,expected",
+    "deploy_config,system_config,old_git_sha,expected",
     [
-        # off unless something turns it on
-        ({}, {}, "old_git_sha", False),
-        # turned on for this step
-        ({"auto_rollback_on_timeout": True}, {}, "old_git_sha", True),
-        # turned on for the whole cluster
-        ({}, {"auto_rollback_on_timeout": True}, "old_git_sha", True),
-        # turned on for the whole cluster, but turned off for this step
+        # on unless something turns it off
+        ({}, {}, "old_git_sha", True),
+        # turned off for this service
+        ({"auto_rollback_on_timeout": False}, {}, "old_git_sha", False),
+        # turned off for the whole cluster
+        ({}, {"auto_rollback_on_timeout": False}, "old_git_sha", False),
+        # turned off for the whole cluster, but turned on for this service
         (
-            {"auto_rollback_on_timeout": False},
             {"auto_rollback_on_timeout": True},
+            {"auto_rollback_on_timeout": False},
             "old_git_sha",
-            False,
+            True,
         ),
-        # turned on for this step, but this is a first deploy so there's nothing to roll back to
-        ({"auto_rollback_on_timeout": True}, {}, None, False),
+        # on by default, but this is a first deploy so there's nothing to roll back to
+        ({}, {}, None, False),
     ],
 )
 def test_timeout_auto_rollback_config(
-    step_config,
+    deploy_config,
     system_config,
     old_git_sha,
     expected,
@@ -1421,7 +1431,7 @@ def test_timeout_auto_rollback_config(
         "/mock/system/configs",
     )
 
-    mfdp = _make_timeout_mfdp(step_config, old_git_sha=old_git_sha)
+    mfdp = _make_timeout_mfdp(deploy_config, old_git_sha=old_git_sha)
 
     assert mfdp.timeout_auto_rollback_available is expected
     assert mfdp.timeout_rollbacks_enabled() is expected
@@ -1467,21 +1477,21 @@ def test_MarkForDeployProcess_timeout_triggers_rollback(
 
 
 @pytest.mark.parametrize(
-    "step_config,state",
+    "deploy_config,state",
     [
-        # timeout-based auto-rollbacks aren't enabled, and waiting for the new version times out
-        ({}, "deploying"),
+        # timeout-based auto-rollbacks are turned off, and waiting for the new version times out
+        ({"auto_rollback_on_timeout": False}, "deploying"),
         # timeout-based auto-rollbacks are enabled, but it's waiting for a rollback that times out: we must not
         # roll back again
         ({"auto_rollback_on_timeout": True}, "rolling_back"),
     ],
 )
 def test_MarkForDeployProcess_timeout_cancels_deploy_when_not_rolling_back(
-    step_config,
+    deploy_config,
     state,
     mock_periodically_update_slack,
 ):
-    mfdp = _make_timeout_mfdp(step_config)
+    mfdp = _make_timeout_mfdp(deploy_config)
     mfdp.state = state
 
     mfdp.trigger("deploy_timed_out")
@@ -1710,13 +1720,13 @@ def test_MarkForDeployProcess_auto_rollback_buttons_toggle_every_kind_of_rollbac
     mfdp = WrappedMarkForDeploymentProcess(
         service="service",
         deploy_info={
+            "auto_rollback_on_timeout": True,
             "pipeline": [
                 {
                     "step": "deploy_group",
                     "enable_crashloop_auto_rollback": True,
-                    "auto_rollback_on_timeout": True,
                 }
-            ]
+            ],
         },
         deploy_group="deploy_group",
         commit="commit",

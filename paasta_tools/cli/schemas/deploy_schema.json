@@ -129,9 +129,6 @@
                     "minimum": 0,
                     "maximum": 1
                 },
-                "auto_rollback_on_timeout": {
-                    "type": "boolean"
-                },
                 "service_account": {
                     "type": "string"
                 }
@@ -183,6 +180,9 @@
             "type": "boolean"
         },
         "auto_rollback_prior_deploy_groups": {
+            "type": "boolean"
+        },
+        "auto_rollback_on_timeout": {
             "type": "boolean"
         },
         "allow_no_verify_deploy": {
