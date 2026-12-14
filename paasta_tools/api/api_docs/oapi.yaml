@@ -1957,6 +1957,11 @@ paths:
         required: true
         schema:
           type: string
+      - description: Perform git tagging operations in backend
+        in: query
+        name: push_tags
+        schema:
+          type: boolean
       responses:
         "200":
           description: Result of instance state change

@@ -50,8 +50,8 @@ import progressbar
 from botocore.config import Config
 from slackclient import SlackClient
 from sticht import state_machine
+from sticht.rollbacks.base import AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
 from sticht.rollbacks.base import RollbackSlackDeploymentProcess
-from sticht.rollbacks.slo import SLOWatcher
 
 from paasta_tools import remote_git
 from paasta_tools.api import client
@@ -92,6 +92,7 @@ from paasta_tools.utils import TimeoutError
 from paasta_tools.utils import _log
 from paasta_tools.utils import _log_audit
 from paasta_tools.utils import get_git_url
+from paasta_tools.utils import get_latest_deployment_tag
 from paasta_tools.utils import get_rollback_tags_for_sha
 from paasta_tools.utils import get_username
 from paasta_tools.utils import ldap_user_search
@@ -146,6 +147,14 @@ DEFAULT_SLACK_THREAD_TTL_DAYS = 30
 
 
 log = logging.getLogger(__name__)
+
+
+def parse_comma_separated_deploy_groups(value: str) -> List[str]:
+    return [
+        deploy_group.strip()
+        for deploy_group in value.split(",")
+        if deploy_group.strip()
+    ]
 
 
 def add_subparser(subparsers: argparse._SubParsersAction) -> None:
@@ -253,6 +262,16 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
         dest="auto_rollback",
         action="store_true",
         default=False,
+    )
+    list_parser.add_argument(
+        "--additional-rollback-groups",
+        help="Comma-separated list of deploy groups to also roll back, to the same previous "
+        "version, if an auto-rollback happens for --deploy-group (e.g., the groups that were "
+        "already deployed earlier in this pipeline). Only list the groups you want rolled back "
+        "together with --deploy-group. Defaults to none.",
+        dest="additional_rollback_groups",
+        type=parse_comma_separated_deploy_groups,
+        default=[],
     )
     list_parser.add_argument(
         "-d",
@@ -765,6 +784,7 @@ def paasta_mark_for_deployment(args: argparse.Namespace) -> int:
             old_git_sha=old_deployment_version.sha if old_deployment_version else None,
             git_url=args.git_url,
             auto_rollback=args.auto_rollback,
+            additional_rollback_groups=args.additional_rollback_groups,
             block=args.block,
             soa_dir=args.soa_dir,
             timeout=args.timeout,
@@ -850,6 +870,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         auto_rollback_delay: float,
         image_version: Optional[str] = None,
         old_image_version: Optional[str] = None,
+        additional_rollback_groups: Optional[List[str]] = None,
         authors: Optional[List[str]] = None,
         polling_interval: float = None,
         diagnosis_interval: float = None,
@@ -858,6 +879,12 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             "paasta.mark_for_deployment"
         ),
     ) -> None:
+        # our own deploy group is always rolled back, so it never needs rolling back again as a prior group
+        self.additional_rollback_groups: List[str] = [
+            group for group in additional_rollback_groups or [] if group != deploy_group
+        ]
+        # prior deploy groups that were rolled back are rolled forward to new version
+        self.rolled_back_groups: List[str] = []
         self.service = service
         self.deploy_info = deploy_info
         self.deploy_group = deploy_group
@@ -868,6 +895,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.deployment_version = DeploymentVersion(commit, image_version)
         self.old_deployment_version = DeploymentVersion(old_git_sha, old_image_version)
         self.git_url = git_url
+        # NOTE: marking the version that is already deployed also skips the preexisting alert gate. We may want to revisit this later.
         rollback_is_possible = (
             old_git_sha is not None
             and self.deployment_version != self.old_deployment_version
@@ -957,8 +985,8 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.human_readable_status = "Waiting on mark-for-deployment to initialize..."
         self.progress = Progress()
         self.last_action = None
-        self.slo_watchers: List[SLOWatcher] = []
-        self.start_slo_watcher_threads(self.service, self.soa_dir)
+        if not self.preexisting_alert_gate_enabled():
+            self.start_slo_watcher_threads(self.service, self.soa_dir)
 
         if self.alertmanager_rollback_enabled:
             self.start_alertmanager_watcher()
@@ -1085,6 +1113,9 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         return f"Deploy of `{self.deployment_version.short_sha_repr()}` of `{self.service}` to `{self.deploy_group}`:"
 
     def on_enter_start_deploy(self) -> None:
+        # With the alert gate on, SLO watchers start here, once the gate is clear or bypassed. Otherwise an SLO that
+        # went bad while we were held would be blamed on a deploy that hasn't started.
+        self.start_slo_watcher_threads(self.service, self.soa_dir)
         self.update_slack_status(
             f"Marking `{self.deployment_version.short_sha_repr()}` for deployment for {self.deploy_group}..."
         )
@@ -1107,8 +1138,63 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                     else ""
                 )
             )
+            self.roll_forward_prior_groups()
             log.debug("triggering mfd_succeeded")
             self.trigger("mfd_succeeded")
+
+    def roll_forward_prior_groups(self) -> None:
+        """Marks the prior deploy groups we rolled back for the new version again, so rolling forward undoes all of
+        the rollback, not just self.deploy_group's."""
+        # if we haven't previously rolled back during this m-f-d, we shouldn't
+        # touch any other deploy groups - this is really just so that we're not
+        # in an inconsistent state if someone decides to ignore an
+        # auto-rollback and roll-forward AFTER we've marked the rollback
+        # ...but function naming is hard!
+        if not self.rolled_back_groups:
+            return
+        # like on_enter_start_rollback, only touch a group that is still on the version we rolled it back to: if
+        # something else has moved it since, rolling it forward would clobber that
+        try:
+            refs = remote_git.list_remote_refs(self.git_url)
+        except Exception as e:
+            self.update_slack_thread(
+                f"WARNING: Could not read the deploy tags ({e}), so not rolling forward the prior deploy groups."
+            )
+            self.rolled_back_groups = []
+            return
+        for prior_group in self.rolled_back_groups:
+            _, current_sha, current_image_version = get_latest_deployment_tag(
+                refs, prior_group
+            )
+            current_version = DeploymentVersion(
+                sha=current_sha, image_version=current_image_version
+            )
+            if current_version != self.old_deployment_version:
+                formatted_version = (
+                    current_version.short_sha_repr() if current_sha else "no deployment"
+                )
+                self.update_slack_thread(
+                    f"Not rolling forward prior deploy group `{prior_group}`: "
+                    f"it is on {formatted_version}, "
+                    f"not `{self.old_deployment_version.short_sha_repr()}`."
+                )
+                continue
+            return_code = mark_for_deployment(
+                git_url=self.git_url,
+                deploy_group=prior_group,
+                service=self.service,
+                commit=self.commit,
+                image_version=self.image_version,
+            )
+            if return_code != 0:
+                self.update_slack_thread(
+                    f"WARNING: Failed to roll forward prior deploy group `{prior_group}`."
+                )
+            else:
+                self.update_slack_thread(
+                    f"Marked `{self.deployment_version.short_sha_repr()}` for {prior_group}."
+                )
+        self.rolled_back_groups = []
 
     def schedule_paasta_status_reminder(self) -> None:
         def waiting_on_to_status(
@@ -1392,7 +1478,11 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             "dest": None,
             "trigger": "alertmanager_started_failing",
             "conditions": [self.alertmanager_rollbacks_enabled],
-            "unless": [self.already_rolling_back, self._alertmanager_dry_run],
+            "unless": [
+                self.already_rolling_back,
+                self.waiting_at_alert_gate,
+                self._alertmanager_dry_run,
+            ],
             "before": functools.partial(
                 self.start_auto_rollback_countdown,
                 "rollback_alertmanager_failure",
@@ -1517,6 +1607,23 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         This getter exists so it can be a condition on transitions, since those need to be callables."""
         return self.alertmanager_rollback_enabled
 
+    def preexisting_alert_gate_enabled(self) -> bool:
+        """Whether to wait for pre-existing alerts before deploying.
+
+        Without --wait-for-deployment nobody is watching to click proceed, so we deploy as before. Dry-run only logs
+        what AlertManager would have done, so it never changes the deploy flow either."""
+        return (
+            self.block
+            and self.alertmanager_rollback_enabled
+            and not self.alertmanager_rollback_dry_run
+        )
+
+    def preexisting_alert_gate_release_state(self) -> str:
+        return "start_deploy"
+
+    def preexisting_alert_gate_timeout_state(self) -> str:
+        return "deploy_cancelled"
+
     def crashloop_rollbacks_enabled(self) -> bool:
         """Whether crashloop-based auto-rollbacks are enabled.
 
@@ -1562,6 +1669,15 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
 
     def already_rolling_back(self) -> bool:
         return self.state in self.rollback_states
+
+    def waiting_at_alert_gate(self) -> bool:
+        """Whether the deploy is held at the alert gate, i.e., nothing has been deployed yet.
+
+        The gate state is named after what it waits for (no pre-existing alerts), so being in it means we ARE still
+        waiting: alerts were firing before the deploy and it holds until they resolve or someone clicks proceed.
+
+        This getter exists so it can be a condition on transitions, since those need to be callables."""
+        return self.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
 
     def status_code_by_state(self) -> Mapping[str, int]:
         codes = {
@@ -1638,43 +1754,110 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         # auto_certify can only certify from deployed: once we've left (e.g., to roll back), it must not fire
         self.cancel_timer(trigger="auto_certify")
 
+    def roll_back_deploy_group(
+        self, deploy_group: Optional[str] = None
+    ) -> RollbackStatus:
+        """Marks deploy_group (by default, our own) for the old version and tags the bad one as rolled back."""
+        return rollback_deployment(
+            git_url=self.git_url,
+            deploy_group=deploy_group or self.deploy_group,
+            service=self.service,
+            version=self.old_deployment_version,
+            from_version=self.deployment_version,
+        )
+
+    def report_rollback_status(self, deploy_group: str, status: RollbackStatus) -> bool:
+        """Posts any warnings about rolling back deploy_group; returns whether the mark succeeded."""
+        if status & RollbackStatus.FAILED_MARK:
+            self.update_slack_thread(
+                f"WARNING: Failed to roll back deploy group `{deploy_group}`."
+            )
+            return False
+        if status & RollbackStatus.FAILED_TAG:
+            self.update_slack_thread(
+                f"WARNING: Failed to create rollback tag for `{self.commit[:8]}` on `{deploy_group}`. "
+                "Jenkins will automatically re-deploy this commit in the near future!"
+            )
+        return True
+
+    def prior_group_is_on_bad_version(
+        self, refs: Dict[str, str], prior_group: str
+    ) -> bool:
+        _, current_sha, current_image_version = get_latest_deployment_tag(
+            refs, prior_group
+        )
+        current_version = DeploymentVersion(
+            sha=current_sha, image_version=current_image_version
+        )
+        if current_version == self.deployment_version:
+            return True
+        formatted_version = (
+            current_version.short_sha_repr() if current_sha else "no deployment"
+        )
+        self.update_slack_thread(
+            f"Not rolling back prior deploy group `{prior_group}`: "
+            f"it is on {formatted_version}, "
+            f"not `{self.deployment_version.short_sha_repr()}`."
+        )
+        return False
+
+    def roll_back_prior_deploy_groups(self) -> None:
+        """Rolls back additional_rollback_groups still on the bad version, without waiting for them to deploy."""
+        self.rolled_back_groups = []
+        if not self.additional_rollback_groups:
+            return
+        # only roll back a prior group that is still on the version we're rolling back from: if something else
+        # (e.g., a pipelined deploy) has moved it since, rolling it back would clobber that. We read the deploy
+        # tags from git (like generate_deployments_for_service) rather than deployments.json, which can lag
+        try:
+            refs = remote_git.list_remote_refs(self.git_url)
+        except Exception as e:
+            self.update_slack_thread(
+                f"WARNING: Could not read the deploy tags ({e}), so not rolling back the prior deploy groups."
+            )
+            return
+        for prior_group in self.additional_rollback_groups:
+            if not self.prior_group_is_on_bad_version(refs, prior_group):
+                continue
+            if self.report_rollback_status(
+                prior_group, self.roll_back_deploy_group(prior_group)
+            ):
+                self.rolled_back_groups.append(prior_group)
+        if self.rolled_back_groups:
+            self.update_slack_thread(
+                "Additional deploy groups "
+                f"({', '.join(f'`{group}`' for group in self.rolled_back_groups)}) "
+                "were also rolled back - not waiting for them to deploy."
+            )
+
     def on_enter_start_rollback(self) -> None:
         # we're already rolling back, so any other countdowns (e.g., for other failing conditions) are moot - and
         # leaving them running would roll us back *again* if someone then clicked forward. This is quiet since a
         # "Countdown to automatically roll back cancelled" right before we roll back could be interpreted as the
         # rollback itself being canceled
-
         self.cancel_auto_rollback_countdown(quiet=True)
         self.alert_authors_about_rollback()
         self.update_slack_status(
             f"Rolling back ({self.deploy_group}) to {self.old_deployment_version}"
         )
-        rollback_status = rollback_deployment(
-            git_url=self.git_url,
-            deploy_group=self.deploy_group,
-            service=self.service,
-            version=DeploymentVersion(self.old_git_sha, self.old_image_version),
-            from_version=DeploymentVersion(self.commit, self.image_version),
-        )
-        self.mark_for_deployment_return_code = min(1, rollback_status.value)
 
-        if rollback_status != rollback_status.OK:
+        rollback_status = self.roll_back_deploy_group()
+        self.mark_for_deployment_return_code = min(1, rollback_status.value)
+        if not self.report_rollback_status(self.deploy_group, rollback_status):
             self.trigger("mfd_failed")
-        else:
-            if rollback_status == RollbackStatus.FAILED_TAG:
-                self.update_slack_thread(
-                    f"WARNING: Failed to create rollback tag for `{self.commit[:8]}`. "
-                    "Jenkins will automatically re-deploy this commit in the near future!"
-                )
-            self.update_slack_thread(
-                f"Marked `{self.old_git_sha[:8]}` for {self.deploy_group}."
-                + (
-                    "\n" + self.get_authors()
-                    if self.deploy_group_is_set_to_notify("notify_after_mark")
-                    else ""
-                )
-            )
-            self.trigger("mfd_succeeded")
+            return
+
+        authors_to_notify = (
+            "\n" + self.get_authors()
+            if self.deploy_group_is_set_to_notify("notify_after_mark")
+            else ""
+        )
+        self.update_slack_thread(
+            f"Rollback started: marked `{self.old_git_sha[:8]}` for {self.deploy_group}.{authors_to_notify}"
+        )
+        # we only wait for the deploy group that triggered the rollback to finish rolling back
+        self.roll_back_prior_deploy_groups()
+        self.trigger("mfd_succeeded")
 
     def on_enter_rolling_back(self) -> None:
         if self.block:
@@ -1759,14 +1942,16 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             )
             self.wait_for_deployment_tasks[target_version] = wait_for_deployment_task
             await wait_for_deployment_task
-            if self.deploy_group_is_set_to_notify("notify_after_wait"):
-                self.ping_authors(
-                    f"Finished waiting for deployment of {target_version}"
-                )
-            else:
-                self.update_slack_thread(
-                    f"Finished waiting for deployment of {target_version}"
-                )
+            # rollbacks already post "Finished rolling back", so this would be redundant
+            if rollback_type is None:
+                if self.deploy_group_is_set_to_notify("notify_after_wait"):
+                    self.ping_authors(
+                        f"Finished waiting for deployment of {target_version}"
+                    )
+                else:
+                    self.update_slack_thread(
+                        f"Finished waiting for deployment of {target_version}"
+                    )
             self.trigger("deploy_finished")
 
         except KeyboardInterrupt:
@@ -1804,7 +1989,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             log.warning(f"Failed to DM authors: {traceback.format_exc()}")
 
     def on_enter_rolled_back(self) -> None:
-        message = f"Finished rolling back to `{self.old_deployment_version.short_sha_repr()}` in {self.deploy_group}"
+        message = f"Finished rolling back to `{self.old_deployment_version.short_sha_repr()}` in {self.deploy_group}."
         self.update_slack_status(message)
         # NOTE: update_slack_status() only edits the status message at the top of the thread (which is easy to miss/editable),
         # so we also post this to the thread itself so that it's always clear that a rollback happened and was successful
@@ -1925,6 +2110,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         inactive_button_texts = {
             "forward": f"Continue Forward to {version_short_str} :arrow_forward:",
             "complete": f"Complete deploy to {version_short_str} :white_check_mark:",
+            "proceed": f"Deploy {version_short_str} anyway :warning:",
             "snooze": "Reset countdown",
             "enable_auto_rollbacks": "Enable auto rollbacks :eyes:",
             "disable_auto_rollbacks": "Disable auto rollbacks :close_eyes_monkey:",

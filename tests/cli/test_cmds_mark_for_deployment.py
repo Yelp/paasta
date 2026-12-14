@@ -14,6 +14,7 @@
 import asyncio
 import importlib.metadata
 import os
+import threading
 from unittest import mock
 from unittest.mock import ANY
 from unittest.mock import AsyncMock
@@ -26,7 +27,9 @@ from botocore.exceptions import EndpointConnectionError
 from pytest import fixture
 from pytest import raises
 from slackclient import SlackClient
+from sticht.rollbacks.base import AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
 from sticht.rollbacks.slo import SLOWatcher
+from sticht.rollbacks.sources.alertmanager import AlertManagerWatcher
 
 from paasta_tools import utils
 from paasta_tools.cli.cmds import mark_for_deployment
@@ -121,6 +124,7 @@ class FakeArgs:
     auto_abandon_delay = 1.0
     auto_rollback_delay = 1.0
     authors = None
+    additional_rollback_groups: list = []
     warn = 17
     polling_interval = None
     diagnosis_interval = None
@@ -2351,6 +2355,553 @@ def test_MarkForDeployProcess_deploys_when_recording_fails():
     assert mfdp.state == "_begin"
 
 
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("prod.canary", ["prod.canary"]),
+        ("prod.canary,prod.other", ["prod.canary", "prod.other"]),
+        ("prod.canary, prod.other", ["prod.canary", "prod.other"]),
+        ("prod.canary,,", ["prod.canary"]),
+        (" , ", []),
+        ("", []),
+    ],
+)
+def test_parse_comma_separated_deploy_groups(value, expected):
+    assert mark_for_deployment.parse_comma_separated_deploy_groups(value) == expected
+
+
+def _deploy_refs(shas_by_group, image_versions_by_group=None):
+    """git refs as list_remote_refs would return them, with one deploy tag per group (and the group's image version
+    in the tag name, if it has one)."""
+    image_versions_by_group = image_versions_by_group or {}
+    return {
+        f"refs/tags/paasta-{group}"
+        + (
+            f"+{image_versions_by_group[group]}"
+            if group in image_versions_by_group
+            else ""
+        )
+        + "-20240101T000000-deploy": sha
+        for group, sha in shas_by_group.items()
+    }
+
+
+# every group the rollback tests mention, all still on the commit being rolled back
+ALL_GROUPS_ON_BAD_COMMIT = _deploy_refs(
+    {
+        group: "bad_commit"
+        for group in ("prod.canary", "prod.broken", "prod.other", "prod.non_canary")
+    }
+)
+
+
+def _make_rollback_process(
+    additional_rollback_groups, image_version=None, old_image_version=None
+):
+    return WrappedMarkForDeploymentProcess(
+        service="service",
+        deploy_info={"pipeline": [{"step": "prod.non_canary"}]},
+        deploy_group="prod.non_canary",
+        commit="bad_commit",
+        old_git_sha="old_git_sha",
+        git_url="git_url",
+        auto_rollback=False,
+        block=True,
+        soa_dir="soa_dir",
+        timeout=3600,
+        warn_pct=50,
+        auto_certify_delay=None,
+        auto_abandon_delay=600,
+        auto_rollback_delay=30,
+        authors=None,
+        additional_rollback_groups=additional_rollback_groups,
+        image_version=image_version,
+        old_image_version=old_image_version,
+    )
+
+
+def _run_start_rollback(
+    additional_rollback_groups,
+    refs=ALL_GROUPS_ON_BAD_COMMIT,
+    refs_error=None,
+    rollback_statuses=None,
+    image_version=None,
+):
+    """Runs on_enter_start_rollback with git returning refs (or raising refs_error) and rollback_deployment
+    returning each of rollback_statuses in turn (default: OK); returns what happened."""
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
+        autospec=True,
+    ), patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment",
+        autospec=True,
+        return_value=RollbackStatus.OK,
+        side_effect=rollback_statuses,
+    ) as mock_rollback, patch(
+        "paasta_tools.remote_git.list_remote_refs",
+        autospec=True,
+        return_value=refs,
+        side_effect=refs_error,
+    ) as mock_list_remote_refs, patch(
+        "paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True
+    ):
+        mfdp = _make_rollback_process(
+            additional_rollback_groups, image_version=image_version
+        )
+        with patch.object(mfdp, "trigger", autospec=True) as mock_trigger, patch.object(
+            mfdp, "update_slack_status", autospec=True
+        ), patch.object(
+            mfdp, "update_slack_thread", autospec=True
+        ) as mock_thread, patch.object(
+            mfdp, "cancel_auto_rollback_countdown", autospec=True
+        ), patch.object(
+            mfdp, "deploy_group_is_set_to_notify", autospec=True, return_value=False
+        ):
+            mfdp.on_enter_start_rollback()
+    return mfdp, mock_rollback, mock_trigger, mock_thread, mock_list_remote_refs
+
+
+@pytest.mark.parametrize(
+    "additional_rollback_groups,expected_groups",
+    [
+        (None, ["prod.non_canary"]),
+        ([], ["prod.non_canary"]),
+        (["prod.canary"], ["prod.non_canary", "prod.canary"]),
+        # the group being rolled back is never rolled back twice
+        (["prod.canary", "prod.non_canary"], ["prod.non_canary", "prod.canary"]),
+    ],
+)
+def test_MarkForDeployProcess_start_rollback_additional_rollback_groups(
+    mock_periodically_update_slack, additional_rollback_groups, expected_groups
+):
+    _, mock_rollback, mock_trigger, _, _ = _run_start_rollback(
+        additional_rollback_groups
+    )
+
+    assert [c.kwargs["deploy_group"] for c in mock_rollback.call_args_list] == (
+        expected_groups
+    )
+    # every group is rolled back to the old version, from the bad one
+    assert all(
+        c.kwargs["version"].sha == "old_git_sha" for c in mock_rollback.call_args_list
+    )
+    assert all(
+        c.kwargs["from_version"].sha == "bad_commit"
+        for c in mock_rollback.call_args_list
+    )
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_start_rollback_previous_group_failure_only_warns(
+    mock_periodically_update_slack,
+):
+    _, mock_rollback, mock_trigger, mock_thread, _ = _run_start_rollback(
+        ["prod.canary"],
+        rollback_statuses=[RollbackStatus.OK, RollbackStatus.FAILED_MARK],
+    )
+
+    assert mock_rollback.call_count == 2
+    assert any(
+        "Failed to roll back deploy group `prod.canary`" in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+    # the main group's rollback still succeeded
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_start_rollback_main_group_tag_failure_still_rolls_back_prior_groups(
+    mock_periodically_update_slack,
+):
+    _, mock_rollback, mock_trigger, mock_thread, _ = _run_start_rollback(
+        ["prod.canary"],
+        rollback_statuses=[RollbackStatus.FAILED_TAG, RollbackStatus.OK],
+    )
+
+    # the main group was marked back (only its tag failed), so the prior group is rolled back too
+    assert [c.kwargs["deploy_group"] for c in mock_rollback.call_args_list] == [
+        "prod.non_canary",
+        "prod.canary",
+    ]
+    assert any(
+        "Failed to create rollback tag for `bad_comm` on `prod.non_canary`" in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_start_rollback_main_group_mark_failure_skips_prior_groups(
+    mock_periodically_update_slack,
+):
+    _, mock_rollback, mock_trigger, _, _ = _run_start_rollback(
+        ["prod.canary"],
+        rollback_statuses=[RollbackStatus.FAILED_MARK],
+    )
+
+    # the main group is not rolled back, so we don't touch the prior groups
+    assert mock_rollback.call_count == 1
+    mock_trigger.assert_called_once_with("mfd_failed")
+
+
+def test_MarkForDeployProcess_start_rollback_prior_group_tag_failure_only_warns(
+    mock_periodically_update_slack,
+):
+    _, _, mock_trigger, mock_thread, _ = _run_start_rollback(
+        ["prod.canary"],
+        rollback_statuses=[RollbackStatus.OK, RollbackStatus.FAILED_TAG],
+    )
+
+    # the group was marked, so it still counts as rolled back
+    assert any(
+        "Additional deploy groups (`prod.canary`) were also rolled back" in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+    assert any(
+        "Failed to create rollback tag for `bad_comm` on `prod.canary`" in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_start_rollback_remembers_only_marked_prior_groups(
+    mock_periodically_update_slack,
+):
+    _, _, _, mock_thread, _ = _run_start_rollback(
+        ["prod.canary", "prod.broken", "prod.other"],
+        rollback_statuses=[
+            RollbackStatus.OK,
+            RollbackStatus.OK,
+            RollbackStatus.FAILED_MARK,
+            RollbackStatus.OK,
+        ],
+    )
+
+    # prod.broken failed to roll back, so it isn't reported as rolled back
+    assert any(
+        "Additional deploy groups (`prod.canary`, `prod.other`) "
+        "were also rolled back - not waiting for them to deploy." in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+
+
+def test_MarkForDeployProcess_start_rollback_skips_prior_group_on_another_sha(
+    mock_periodically_update_slack,
+):
+    refs = _deploy_refs({"prod.canary": "new_commit", "prod.other": "bad_commit"})
+
+    mfdp, mock_rollback, mock_trigger, mock_thread, _ = _run_start_rollback(
+        ["prod.canary", "prod.other"], refs=refs
+    )
+
+    assert [c.kwargs["deploy_group"] for c in mock_rollback.call_args_list] == [
+        "prod.non_canary",
+        "prod.other",
+    ]
+    assert any(
+        "Additional deploy groups (`prod.other`) were also rolled back" in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+    assert any(
+        "Not rolling back prior deploy group `prod.canary`: it is on new_comm, not `bad_comm`"
+        in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_start_rollback_skips_prior_group_without_deploy_tag(
+    mock_periodically_update_slack,
+):
+    mfdp, mock_rollback, mock_trigger, mock_thread, _ = _run_start_rollback(
+        ["prod.canary"], refs={}
+    )
+
+    assert [c.kwargs["deploy_group"] for c in mock_rollback.call_args_list] == [
+        "prod.non_canary"
+    ]
+    assert not any(
+        c.args[0].startswith("Rolled back") for c in mock_thread.call_args_list
+    )
+    assert any(
+        "it is on no deployment" in c.args[0] for c in mock_thread.call_args_list
+    )
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_start_rollback_without_git_tags_only_rolls_back_main_group(
+    mock_periodically_update_slack,
+):
+    mfdp, mock_rollback, mock_trigger, mock_thread, _ = _run_start_rollback(
+        ["prod.canary", "prod.other"], refs_error=Exception("boom")
+    )
+
+    assert [c.kwargs["deploy_group"] for c in mock_rollback.call_args_list] == [
+        "prod.non_canary"
+    ]
+    assert not any(
+        c.args[0].startswith("Rolled back") for c in mock_thread.call_args_list
+    )
+    assert any(
+        "Could not read the deploy tags (boom)" in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+@pytest.mark.parametrize("additional_rollback_groups", [[], ["prod.non_canary"]])
+def test_MarkForDeployProcess_start_rollback_does_not_read_git_tags_without_prior_groups(
+    mock_periodically_update_slack, additional_rollback_groups
+):
+    _, mock_rollback, _, _, mock_list_remote_refs = _run_start_rollback(
+        additional_rollback_groups, refs={}
+    )
+
+    mock_list_remote_refs.assert_not_called()
+    assert [c.kwargs["deploy_group"] for c in mock_rollback.call_args_list] == [
+        "prod.non_canary"
+    ]
+
+
+@fixture
+def mock_get_instance_configs():
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
+        autospec=True,
+    ) as get_instance_configs:
+        yield get_instance_configs
+
+
+@fixture
+def mock_mark_for_deployment():
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+        autospec=True,
+        return_value=0,
+    ) as mark_for_deployment:
+        yield mark_for_deployment
+
+
+@fixture
+def mock_do_wait_for_deployment():
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.MarkForDeploymentProcess.do_wait_for_deployment",
+        autospec=True,
+    ) as do_wait_for_deployment:
+        yield do_wait_for_deployment
+
+
+def make_mfdp_for_alert_gate(
+    block=True, alertmanager_rollback=True, preexisting_alerts=True
+):
+    mfdp = WrappedMarkForDeploymentProcess(
+        service="service",
+        deploy_info={
+            "pipeline": [
+                {"step": "deploy_group", "alertmanager_rollback": alertmanager_rollback}
+            ]
+        },
+        deploy_group="deploy_group",
+        commit="commit",
+        old_git_sha="old_git_sha",
+        git_url="git_url",
+        auto_rollback=False,
+        block=block,
+        soa_dir="soa_dir",
+        timeout=3600,
+        warn_pct=50,
+        auto_certify_delay=None,
+        auto_abandon_delay=600,
+        auto_rollback_delay=30,
+        authors=None,
+    )
+    preexisting_alerts_checked = mock.create_autospec(threading.Event, instance=True)
+    preexisting_alerts_checked.wait.return_value = True
+    mfdp.alertmanager_watcher = mock.Mock(
+        spec=AlertManagerWatcher,
+        preexisting_alerts_checked=preexisting_alerts_checked,
+        has_preexisting_alerts=preexisting_alerts,
+        active_alerts=set(),
+        preexisting_alert_names={"OldAlert"} if preexisting_alerts else set(),
+    )
+    return mfdp
+
+
+@pytest.mark.parametrize(
+    "block,alertmanager_rollback,expected",
+    [
+        # --wait-for-deployment and alertmanager rollbacks are both on
+        (True, True, True),
+        # Nobody is watching to click proceed without --wait-for-deployment
+        (False, True, False),
+        # Alertmanager rollbacks are off
+        (True, False, False),
+        # Neither is on
+        (False, False, False),
+    ],
+)
+def test_alert_gate_enabled(
+    block,
+    alertmanager_rollback,
+    expected,
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+):
+    mfdp = make_mfdp_for_alert_gate(
+        block=block, alertmanager_rollback=alertmanager_rollback
+    )
+
+    assert mfdp.preexisting_alert_gate_enabled() is expected
+    assert (
+        AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE in mfdp.machine.states
+    ) is expected
+
+
+def test_alert_gate_holds_deploy_until_proceed_is_clicked(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_mark_for_deployment,
+    mock_do_wait_for_deployment,
+):
+    mfdp = make_mfdp_for_alert_gate()
+
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+
+    assert mfdp.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
+    assert "proceed" in mfdp.get_available_buttons()
+
+    mfdp.trigger("proceed_button_clicked")
+
+    assert mfdp.state_history == [
+        AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE,
+        "start_deploy",
+        "deploying",
+    ]
+
+
+def test_alert_gate_releases_when_alerts_clear(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_mark_for_deployment,
+    mock_do_wait_for_deployment,
+):
+    mfdp = make_mfdp_for_alert_gate()
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+
+    mfdp.preexisting_alerts_cleared_callback()
+
+    assert mfdp.state == "deploying"
+
+
+def test_alert_gate_does_not_hold_deploy_without_preexisting_alerts(
+    mock_periodically_update_slack, mock_get_instance_configs
+):
+    mfdp = make_mfdp_for_alert_gate(preexisting_alerts=False)
+
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+
+    assert mfdp.state == "_begin"
+
+
+@fixture
+def mock_start_slo_watcher_threads():
+    with patch.object(
+        WrappedMarkForDeploymentProcess, "start_slo_watcher_threads"
+    ) as start_slo_watcher_threads:
+        yield start_slo_watcher_threads
+
+
+def test_slo_watchers_start_at_init_without_the_alert_gate(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_start_slo_watcher_threads,
+):
+    make_mfdp_for_alert_gate(block=False)
+
+    mock_start_slo_watcher_threads.assert_called_once_with("service", "soa_dir")
+
+
+def test_slo_watchers_do_not_start_while_held_at_the_alert_gate(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_start_slo_watcher_threads,
+):
+    mfdp = make_mfdp_for_alert_gate()
+
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+
+    assert mfdp.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
+    mock_start_slo_watcher_threads.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "release", ["proceed_button_clicked", "preexisting_alerts_cleared"]
+)
+def test_slo_watchers_start_once_the_alert_gate_is_released(
+    release,
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_mark_for_deployment,
+    mock_do_wait_for_deployment,
+    mock_start_slo_watcher_threads,
+):
+    mfdp = make_mfdp_for_alert_gate()
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+
+    mfdp.trigger(release)
+
+    mock_start_slo_watcher_threads.assert_called_once_with("service", "soa_dir")
+
+
+def test_slo_watchers_start_when_there_are_no_preexisting_alerts(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_mark_for_deployment,
+    mock_do_wait_for_deployment,
+    mock_start_slo_watcher_threads,
+):
+    mfdp = make_mfdp_for_alert_gate(preexisting_alerts=False)
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+    mock_start_slo_watcher_threads.assert_not_called()
+
+    mfdp.trigger("start_deploy")
+
+    mock_start_slo_watcher_threads.assert_called_once_with("service", "soa_dir")
+
+
+def test_slo_watchers_never_start_if_the_alert_gate_times_out(
+    mock_periodically_update_slack,
+    mock_get_instance_configs,
+    mock_start_slo_watcher_threads,
+):
+    mfdp = make_mfdp_for_alert_gate()
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+
+    mfdp.trigger("preexisting_alert_gate_timed_out")
+
+    assert mfdp.state == "deploy_cancelled"
+    mock_start_slo_watcher_threads.assert_not_called()
+
+
+def test_new_alert_at_alert_gate_does_not_start_a_rollback_countdown(
+    mock_periodically_update_slack, mock_get_instance_configs
+):
+    mfdp = make_mfdp_for_alert_gate()
+    mfdp.event_loop.run_until_complete(mfdp.preflight_checks())
+
+    # Nothing has been deployed yet, so there's nothing to roll back
+    mfdp.trigger("alertmanager_started_failing")
+
+    assert mfdp.state == AWAITING_PREEXISTING_ALERTS_TO_CLEAR_STATE
+    assert not mfdp.is_auto_rollback_countdown_running()
+
+
+def test_get_button_text_proceed(
+    mock_periodically_update_slack, mock_get_instance_configs
+):
+    mfdp = make_mfdp_for_alert_gate()
+
+    assert mfdp.get_button_text("proceed", is_active=False).endswith("anyway :warning:")
+
+
 def make_dm_process(authors):
     """A stand-in for MarkForDeploymentProcess; the DM text is a mock."""
     fake = MagicMock()
@@ -2434,3 +2985,213 @@ def test_on_enter_rolled_back_does_not_dm_authors():
     fake.alert_authors_about_rollback.assert_not_called()
     # the rollback's later steps still happen
     fake.start_timer.assert_called_once_with(600, "auto_abandon", "abandon")
+
+
+def _run_start_deploy_after_rollback(
+    rolled_back_groups,
+    refs=None,
+    refs_error=None,
+    mark_return_codes=None,
+    old_image_version=None,
+):
+    """Runs on_enter_start_deploy (what Roll Forward does) on a process that had rolled back rolled_back_groups;
+    returns what happened."""
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
+        autospec=True,
+    ), patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment",
+        autospec=True,
+        return_value=0,
+        side_effect=mark_return_codes,
+    ) as mock_mark, patch(
+        "paasta_tools.remote_git.list_remote_refs",
+        autospec=True,
+        return_value=refs or {},
+        side_effect=refs_error,
+    ) as mock_list_remote_refs, patch(
+        "paasta_tools.cli.cmds.mark_for_deployment._log", autospec=True
+    ):
+        mfdp = _make_rollback_process(None, old_image_version=old_image_version)
+        mfdp.rolled_back_groups = list(rolled_back_groups)
+        with patch.object(mfdp, "trigger", autospec=True) as mock_trigger, patch.object(
+            mfdp, "update_slack_status", autospec=True
+        ), patch.object(
+            mfdp, "update_slack_thread", autospec=True
+        ) as mock_thread, patch.object(
+            mfdp, "deploy_group_is_set_to_notify", autospec=True, return_value=False
+        ):
+            mfdp.on_enter_start_deploy()
+    return mfdp, mock_mark, mock_trigger, mock_thread, mock_list_remote_refs
+
+
+def test_MarkForDeployProcess_start_rollback_remembers_rolled_back_groups(
+    mock_periodically_update_slack,
+):
+    mfdp, _, _, _, _ = _run_start_rollback(["prod.canary"])
+
+    assert mfdp.rolled_back_groups == ["prod.canary"]
+
+
+def test_MarkForDeployProcess_roll_forward_marks_rolled_back_groups(
+    mock_periodically_update_slack,
+):
+    mfdp, mock_mark, mock_trigger, _, _ = _run_start_deploy_after_rollback(
+        ["prod.canary", "prod.other"],
+        refs=_deploy_refs({"prod.canary": "old_git_sha", "prod.other": "old_git_sha"}),
+    )
+
+    # the group rolling forward first, then each prior group, all for the new commit
+    assert [c.kwargs["deploy_group"] for c in mock_mark.call_args_list] == [
+        "prod.non_canary",
+        "prod.canary",
+        "prod.other",
+    ]
+    assert all(c.kwargs["commit"] == "bad_commit" for c in mock_mark.call_args_list)
+    assert mfdp.rolled_back_groups == []
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_roll_forward_skips_group_moved_since_rollback(
+    mock_periodically_update_slack,
+):
+    _, mock_mark, mock_trigger, mock_thread, _ = _run_start_deploy_after_rollback(
+        ["prod.canary"],
+        refs=_deploy_refs({"prod.canary": "some_other_sha"}),
+    )
+
+    # only the group rolling forward was marked
+    assert [c.kwargs["deploy_group"] for c in mock_mark.call_args_list] == [
+        "prod.non_canary"
+    ]
+    assert any(
+        "Not rolling forward prior deploy group `prod.canary`: it is on some_oth, "
+        "not `old_git_`" in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_roll_forward_unreadable_tags_skips_prior_groups(
+    mock_periodically_update_slack,
+):
+    mfdp, mock_mark, mock_trigger, mock_thread, _ = _run_start_deploy_after_rollback(
+        ["prod.canary"], refs_error=Exception("boom")
+    )
+
+    assert [c.kwargs["deploy_group"] for c in mock_mark.call_args_list] == [
+        "prod.non_canary"
+    ]
+    assert any(
+        "Could not read the deploy tags (boom)" in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+    assert mfdp.rolled_back_groups == []
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_roll_forward_prior_group_failure_only_warns(
+    mock_periodically_update_slack,
+):
+    _, _, mock_trigger, mock_thread, _ = _run_start_deploy_after_rollback(
+        ["prod.canary"],
+        refs=_deploy_refs({"prod.canary": "old_git_sha"}),
+        mark_return_codes=[0, 1],
+    )
+
+    assert any(
+        "Failed to roll forward prior deploy group `prod.canary`" in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+    # the main group's deploy still went ahead
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_deploy_without_rollback_does_not_read_git_tags(
+    mock_periodically_update_slack,
+):
+    _, mock_mark, _, _, mock_list_remote_refs = _run_start_deploy_after_rollback([])
+
+    assert mock_mark.call_count == 1
+    mock_list_remote_refs.assert_not_called()
+
+
+def test_MarkForDeployProcess_start_rollback_skips_prior_group_on_another_image(
+    mock_periodically_update_slack,
+):
+    # same sha as the one we're rolling back, but a different image than ours
+    _, mock_rollback, mock_trigger, mock_thread, _ = _run_start_rollback(
+        ["prod.canary"],
+        refs=_deploy_refs(
+            {"prod.canary": "bad_commit", "prod.non_canary": "bad_commit"},
+            {"prod.canary": "other_image"},
+        ),
+        image_version="our_image",
+    )
+
+    assert [c.kwargs["deploy_group"] for c in mock_rollback.call_args_list] == [
+        "prod.non_canary"
+    ]
+    assert any(
+        "Not rolling back prior deploy group `prod.canary`: it is on "
+        "DeploymentVersion(sha=bad_comm, image_version=other_image), not "
+        "`DeploymentVersion(sha=bad_comm, image_version=our_image)`" in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_start_rollback_rolls_back_prior_group_on_our_image(
+    mock_periodically_update_slack,
+):
+    mfdp, mock_rollback, _, _, _ = _run_start_rollback(
+        ["prod.canary"],
+        refs=_deploy_refs(
+            {"prod.canary": "bad_commit", "prod.non_canary": "bad_commit"},
+            {"prod.canary": "our_image"},
+        ),
+        image_version="our_image",
+    )
+
+    assert [c.kwargs["deploy_group"] for c in mock_rollback.call_args_list] == [
+        "prod.non_canary",
+        "prod.canary",
+    ]
+    assert mfdp.rolled_back_groups == ["prod.canary"]
+
+
+def test_MarkForDeployProcess_roll_forward_skips_group_on_another_image(
+    mock_periodically_update_slack,
+):
+    # same sha as the one we rolled the group back to, but a different image than the one we rolled back to
+    _, mock_mark, mock_trigger, mock_thread, _ = _run_start_deploy_after_rollback(
+        ["prod.canary"],
+        refs=_deploy_refs({"prod.canary": "old_git_sha"}, {"prod.canary": "new_image"}),
+        old_image_version="old_image",
+    )
+
+    assert [c.kwargs["deploy_group"] for c in mock_mark.call_args_list] == [
+        "prod.non_canary"
+    ]
+    assert any(
+        "Not rolling forward prior deploy group `prod.canary`: it is on "
+        "DeploymentVersion(sha=old_git_, image_version=new_image), not "
+        "`DeploymentVersion(sha=old_git_, image_version=old_image)`" in c.args[0]
+        for c in mock_thread.call_args_list
+    )
+    mock_trigger.assert_called_once_with("mfd_succeeded")
+
+
+def test_MarkForDeployProcess_roll_forward_marks_group_on_the_image_we_rolled_back_to(
+    mock_periodically_update_slack,
+):
+    _, mock_mark, _, _, _ = _run_start_deploy_after_rollback(
+        ["prod.canary"],
+        refs=_deploy_refs({"prod.canary": "old_git_sha"}, {"prod.canary": "old_image"}),
+        old_image_version="old_image",
+    )
+
+    assert [c.kwargs["deploy_group"] for c in mock_mark.call_args_list] == [
+        "prod.non_canary",
+        "prod.canary",
+    ]

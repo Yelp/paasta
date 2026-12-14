@@ -650,3 +650,68 @@ class TestInstanceReplicaRestart:
             instance.instance_replica_restart(mock_request)
 
         assert excinfo.value.err == 500
+
+
+@mock.patch("paasta_tools.api.views.instance.settings", autospec=True)
+@mock.patch("paasta_tools.api.views.instance.pik.set_cr_desired_state", autospec=True)
+@mock.patch("paasta_tools.api.views.instance.pik.can_set_state", autospec=True)
+@mock.patch("paasta_tools.api.views.instance.validate_service_instance", autospec=True)
+def test_instance_set_state(
+    mock_validate_service_instance,
+    mock_can_set_state,
+    mock_set_cr_desired_state,
+    mock_settings,
+):
+    request = testing.DummyRequest()
+    request.swagger_data = {
+        "service": "test_service",
+        "instance": "test_instance",
+        "desired_state": "stop",
+    }
+    mock_validate_service_instance.return_value = "kubernetes"
+    mock_can_set_state.return_value = True
+    instance.instance_set_state(request)
+    mock_set_cr_desired_state.assert_called_once_with(
+        kube_client=mock_settings.kubernetes_client,
+        service="test_service",
+        instance="test_instance",
+        instance_type="kubernetes",
+        desired_state="stop",
+    )
+
+
+@pytest.mark.xfail
+@mock.patch("paasta_tools.api.views.instance.settings", autospec=True)
+@mock.patch("paasta_tools.api.views.instance.format_timestamp", autospec=True)
+@mock.patch(
+    "paasta_tools.api.views.instance.issue_state_change_for_service", autospec=True
+)
+@mock.patch("paasta_tools.api.views.instance.INSTANCE_TYPE_HANDLERS", autospec=True)
+@mock.patch("paasta_tools.api.views.instance.pik.set_cr_desired_state", autospec=True)
+@mock.patch("paasta_tools.api.views.instance.pik.can_set_state", autospec=True)
+@mock.patch("paasta_tools.api.views.instance.validate_service_instance", autospec=True)
+def test_instance_set_state_push_tags(
+    mock_validate_service_instance,
+    mock_can_set_state,
+    mock_set_cr_desired_state,
+    mock_handlers,
+    mock_issue_state_change,
+    mock_format_timestamp,
+    mock_settings,
+):
+    request = testing.DummyRequest()
+    request.swagger_data = {
+        "service": "test_service",
+        "instance": "test_instance",
+        "desired_state": "stop",
+        "push_tags": True,
+    }
+    mock_validate_service_instance.return_value = "kubernetes"
+    mock_can_set_state.return_value = True
+    mock_service_config = mock_handlers["kubernetes"].loader.return_value
+    instance.instance_set_state(request)
+    mock_issue_state_change.assert_called_once_with(
+        service_config=mock_service_config,
+        force_bounce=mock_format_timestamp.return_value,
+        desired_state="stop",
+    )
