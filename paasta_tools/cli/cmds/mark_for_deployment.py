@@ -1532,7 +1532,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
                 cancelled_reason=TIMEOUT_ROLLBACK_COUNTDOWN_REASON.cancelled_reason,
             ),
         }
-        # if it isn't going to roll back (or already is), a timeout will cancel the deploy.
+        # if it isn't going to roll back (or already has), a timeout will cancel the deploy.
         # This must come after the transition above: the first one whose conditions pass wins
         yield {
             "source": [s for s in self.states() if not self.is_terminal_state(s)],
@@ -1548,7 +1548,6 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         }
 
     def disable_auto_rollbacks(self) -> None:
-        # this must come first: the countdown is how we know that the deploy timed out
         self.cancel_timed_out_deploy()
         self.cancel_auto_rollback_countdown()
         self.auto_rollback = False
@@ -1648,7 +1647,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         return (
             super().any_rollback_condition_failing()
             or (self.crashloop_rollbacks_enabled() and self.any_crashloop_failing())
-            # a deploy that timed out can't recover, so it's "failing" for as long as we're counting down to roll back
+            # a deploy that timed out can't recover, so it will be failing for as long as the countdown is running
             or self.is_timer_running("rollback_timeout_failure")
         )
 
@@ -2038,8 +2037,8 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
     def cancel_timed_out_deploy(self) -> None:
         """If we're counting down to roll back a deploy that timed out, cancel the countdown and the deploy with it.
 
-        We stop waiting for the new version once it times out, so if the rollback is called off (e.g., a human
-        disabled auto rollbacks or clicked "forward") nothing else would ever finish the deploy."""
+        We stop waiting for the new version once it times out, so if the rollback is called off (e.g., someone
+        disabled auto rollbacks or clicked forward) nothing else would finish the deploy."""
         if not self.cancel_auto_rollback_countdown("rollback_timeout_failure"):
             return
         self.update_slack_thread(
