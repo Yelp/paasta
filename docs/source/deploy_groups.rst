@@ -241,14 +241,11 @@ Configure this for the whole service with a top-level key in deploy.yaml:
   NOTE: this feature may be enabled or disabled at the PaaSTA cluster-level: this value overrides that state
 
 Once triggered, the rollback countdown starts and can only be cancelled by a human in Slack (by clicking
-"Disable auto rollbacks", which also turns off timeout-based auto-rollbacks for the rest of the deploy, or
-the "Forward" button).
+"Disable auto rollbacks" or the "Forward" button).
 
-By the time the countdown starts, PaaSTA has already stopped waiting for the new version. Cancelling the countdown
-therefore ends the deploy the same way a timeout does when this is not enabled: the step fails and the new version is
-left marked for deployment.
-
-Either way the step fails: the buttons only decide whether the new version is rolled back.
+Cancelling the countdown matches the existing timeout behaviour (i.e., what happens when this feature is disabled):
+the step fails and the new version is left marked for deployment. It does not resume the deploy or continue the
+pipeline. If the countdown is not cancelled, the step also fails and PaaSTA rolls back to the previous version.
 
 .. sourcecode:: yaml
 
