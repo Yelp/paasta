@@ -240,8 +240,8 @@ Configure this for the whole service with a top-level key in deploy.yaml:
   times out. (default: true).
   NOTE: this feature may be enabled or disabled at the PaaSTA cluster-level: this value overrides that state
 
-Once triggered, the rollback countdown starts and can only be cancelled by a human in Slack (by clicking
-"Skip Automatic Rollback", which is the only button shown during this countdown).
+Once triggered, the rollback countdown starts and can only be cancelled by a human in Slack (by clicking the
+"Skip Automatic Rollback" button).
 
 Cancelling the countdown matches the existing timeout behaviour (i.e., what happens when this feature is disabled):
 the step fails and the new version is left marked for deployment. It does not resume the deploy or continue the
