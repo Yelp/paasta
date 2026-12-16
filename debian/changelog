@@ -1,3 +1,10 @@
+paasta-tools (1.68.4) jammy; urgency=medium
+
+  * 1.68.4 tagged with 'make release'
+    Commit: avoid logging auth header (#4450)
+
+ -- Matteo Piano <mpiano@yelp.com>  Wed, 16 Dec 2026 05:36:00 -0800
+
 paasta-tools (1.68.3) jammy; urgency=medium
 
   * 1.68.3 tagged with 'make release'

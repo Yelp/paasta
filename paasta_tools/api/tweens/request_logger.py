@@ -30,6 +30,7 @@ except ImportError:
 
 
 DEFAULT_REQUEST_LOG_NAME = "tmp_paasta_api_requests"
+EXCLUDED_HEADERS = frozenset({"authorization"})
 
 
 def includeme(config):
@@ -80,7 +81,12 @@ class request_logger_tween_factory:
             "params": request.params.mixed(),
             "client_addr": request.client_addr,
             "http_method": request.method,
-            "headers": dict(request.headers),  # incls user agent
+            "headers": {
+                # incls user agent
+                name: value
+                for name, value in request.headers.items()
+                if name.lower() not in EXCLUDED_HEADERS
+            },
         }
         response_fields = {}
         log_level = "INFO"
