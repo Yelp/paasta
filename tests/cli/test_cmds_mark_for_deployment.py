@@ -1501,7 +1501,14 @@ def test_MarkForDeployProcess_timeout_cancels_deploy_when_not_rolling_back(
 
 @pytest.mark.parametrize(
     "button_trigger",
-    ["disable_auto_rollbacks_button_clicked", "forward_button_clicked"],
+    [
+        # the only button shown during the countdown
+        "skip_auto_rollback_button_clicked",
+        # hidden during the countdown, but a click can still land just as the deploy times out
+        "disable_auto_rollbacks_button_clicked",
+        # same as above
+        "forward_button_clicked",
+    ],
 )
 def test_MarkForDeployProcess_cancelling_timeout_rollback_cancels_deploy(
     button_trigger,
@@ -1514,8 +1521,6 @@ def test_MarkForDeployProcess_cancelling_timeout_rollback_cancels_deploy(
     mfdp.trigger("deploy_timed_out")
     assert mfdp.is_timer_running("rollback_timeout_failure")
     assert mfdp.state == "deploying"
-    # timeout countdowns can be disabled too - even when nothing else is failing
-    assert "disable_auto_rollbacks" in mfdp.get_available_buttons()
 
     mfdp.trigger(button_trigger)
     assert not mfdp.is_timer_running()
@@ -1525,6 +1530,17 @@ def test_MarkForDeployProcess_cancelling_timeout_rollback_cancels_deploy(
     mfdp.event_loop.run_until_complete(asyncio.sleep(0.01))
     assert "rollback_timeout_failure" not in mfdp.trigger_history
     assert mfdp.state == "deploy_cancelled"
+
+
+def test_MarkForDeployProcess_timeout_rollback_countdown_only_shows_skip_button(
+    mock_periodically_update_slack,
+):
+    mfdp = _make_timeout_mfdp({"auto_rollback_on_timeout": True})
+    mfdp.state = "deploying"
+    assert "skip_auto_rollback" not in mfdp.get_available_buttons()
+
+    mfdp.trigger("deploy_timed_out")
+    assert mfdp.get_available_buttons() == ["skip_auto_rollback"]
 
 
 def test_MarkForDeployProcess_cancel_timed_out_deploy_only_cancels_timed_out_deploys(

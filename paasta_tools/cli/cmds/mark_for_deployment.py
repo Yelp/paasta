@@ -1543,6 +1543,13 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         }
         yield {
             "source": "*",
+            "dest": None,  # cancel_timed_out_deploy() moves us to deploy_cancelled itself
+            "trigger": "skip_auto_rollback_button_clicked",
+            "conditions": [self.is_timeout_rollback_countdown_running],
+            "before": self.cancel_timed_out_deploy,
+        }
+        yield {
+            "source": "*",
             "dest": None,
             "trigger": "snooze_button_clicked",
             "before": self.restart_timer,
@@ -1698,6 +1705,18 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             codes["deployed"] = 0
 
         return codes
+
+    def is_timeout_rollback_countdown_running(self) -> bool:
+        """Whether we're counting down to roll back a deploy that timed out."""
+        return self.is_timer_running("rollback_timeout_failure")
+
+    def get_available_buttons(self) -> List[str]:
+        buttons = super().get_available_buttons()
+        if self.is_timeout_rollback_countdown_running():
+            # the deploy has already timed out, so the only choice left is whether or not we roll back: the other
+            # buttons (e.g., forward) would read as if the deploy could still carry on
+            return [button for button in buttons if button == "skip_auto_rollback"]
+        return buttons
 
     def get_active_button(self) -> Optional[str]:
         return {
@@ -2042,10 +2061,12 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
 
         We stop waiting for the new version once it times out, so if the rollback is called off (e.g., someone
         disabled auto rollbacks or clicked forward) nothing else would finish the deploy."""
-        if not self.cancel_auto_rollback_countdown("rollback_timeout_failure"):
+        if not self.cancel_auto_rollback_countdown(
+            "rollback_timeout_failure", quiet=True
+        ):
             return
         self.update_slack_thread(
-            "The deploy timed out and we're no longer going to roll back automatically, so we've stopped waiting for it."
+            "Automatic rollback skipped: the deploy timed out, so we've stopped waiting for it."
         )
         self.trigger("deploy_cancelled")
 
@@ -2116,6 +2137,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             "snooze": "Reset countdown",
             "enable_auto_rollbacks": "Enable auto rollbacks :eyes:",
             "disable_auto_rollbacks": "Disable auto rollbacks :close_eyes_monkey:",
+            "skip_auto_rollback": "Skip Automatic Rollback",
         }
 
         if self.old_deployment_version is not None:
@@ -2146,7 +2168,12 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         self.cancel_timer(trigger="auto_certify")
         if not extra_text:
             cancel_button_text = self.get_button_text(
-                button="disable_auto_rollbacks",
+                # this is the only button shown while we count down to roll back a deploy that timed out
+                button=(
+                    "skip_auto_rollback"
+                    if trigger == "rollback_timeout_failure"
+                    else "disable_auto_rollbacks"
+                ),
                 is_active=False,
             )
             extra_text = f'Click "{cancel_button_text}" to cancel this!'
