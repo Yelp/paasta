@@ -1579,6 +1579,7 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         # NOTE: if AlertManager rollbacks weren't enabled at the start of this deploy, the watcher
         # will only be started now - so any alerts that are already firing will be ignored
         self.start_alertmanager_watcher()
+        # TODO: We will want to clear this up later to point at a wiki page so we can simplify the code
         enabled_kinds = ["SLO", "AlertManager"]
         if self.crashloop_auto_rollback_enabled:
             enabled_kinds.append("crashloop")
