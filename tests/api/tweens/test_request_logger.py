@@ -164,3 +164,22 @@ def test_request_logger_tween_factory_call(
             },
         ),
     ]
+
+
+@pytest.mark.parametrize("header_name", ["Authorization", "authorization"])
+def test_request_logger_tween_factory_call_excludes_authorization_header(
+    mock_handler,
+    mock_factory,
+    header_name,
+):
+    req = Request.blank(
+        "/path/to/something",
+        headers={header_name: "Bearer a_secret_token", "X-Other": "kept"},
+    )
+    mock_handler.return_value = Response(body="a_body", status=200)
+    mock_factory._log = mock.Mock()
+    mock_factory(req)
+    log_fields = mock_factory._log.call_args.kwargs["additional_fields"]
+    logged_headers = log_fields["request"]["headers"]
+    assert "authorization" not in {name.lower() for name in logged_headers}
+    assert logged_headers["X-Other"] == "kept"
