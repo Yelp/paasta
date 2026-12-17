@@ -1939,8 +1939,9 @@ class TopologySpreadConstraintDict(TypedDict, total=False):
     match_label_keys: List[str]
 
 
-class PoolLimits(TypedDict):
+class PoolLimits(TypedDict, total=False):
     max_cpus: float
+    max_mem: float  # MiB
 
 
 if TYPE_CHECKING:
