@@ -260,8 +260,6 @@ def instance_set_state(request) -> None:
         raise ApiFailure(error_message, 500)
 
     if push_tags:
-        # TODO: remove once proper auth in place
-        raise ApiFailure("API not yet available", 403)
         git_desired_state = "start" if desired_state == "restart" else desired_state
         service_config = INSTANCE_TYPE_HANDLERS[instance_type].loader(
             service=service,
