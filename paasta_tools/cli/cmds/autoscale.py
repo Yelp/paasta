@@ -13,6 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import logging
+import sys
 import time
 from datetime import datetime
 from typing import Optional
@@ -38,7 +39,7 @@ log = logging.getLogger(__name__)
 def add_subparser(subparsers):
     autoscale_parser = subparsers.add_parser(
         "autoscale",
-        help="Manually scale a service up and down manually, bypassing the normal autoscaler",
+        help="View or change a service's replica count or set temporary scaling limits.",
     )
 
     autoscale_parser.add_argument(
@@ -61,7 +62,9 @@ def add_subparser(subparsers):
         required=True,
     ).completer = lazy_choices_completer(list_clusters)
     autoscale_parser.add_argument(
-        "--set", help="Set the number to scale to. Must be an Int.", type=int
+        "--set",
+        help="Set the replica count once. The HPA may override it on its next scaling decision.",
+        type=int,
     )
 
     # Temporary override options
@@ -178,6 +181,13 @@ def paasta_autoscale(args):
 
         # set desired instances
         elif args.set is not None:
+            print(
+                PaastaColors.yellow(
+                    "WARNING: The HPA may override this replica count on its next scaling decision. "
+                    "Use --set-min or --set-max with --for to set temporary limits."
+                ),
+                file=sys.stderr,
+            )
             log.debug(f"Setting desired instances to {args.set}.")
             msg = paastamodels.AutoscalerCountMsg(desired_instances=int(args.set))
             res, status, _ = api.autoscaler.update_autoscaler_count(
