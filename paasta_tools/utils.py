@@ -1941,7 +1941,6 @@ class TopologySpreadConstraintDict(TypedDict, total=False):
 
 class PoolLimits(TypedDict):
     max_cpus: float
-    recommended_pool: str
 
 
 if TYPE_CHECKING:
