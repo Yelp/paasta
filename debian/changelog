@@ -1,3 +1,19 @@
+paasta-tools (1.68.5) jammy; urgency=medium
+
+  * 1.68.5 tagged with 'make release'
+    Commit: making it so failed deployments autorollback if enabled
+    (#4449)  * making it so failed deployments autorollback if enabled
+    * changing new import for mfd tests  * refactoring and tidying up
+    parts  * resolving comments and turning on timeout_rollout on by
+    default  * rewrting doc to be clearer  * adding a todo  *
+    refacotring button and trimming down output  * Update
+    docs/source/deploy_groups.rst  applying diff  Co-authored-by: Luis
+    Pérez <luisp@yelp.com>  ---------  Co-authored-by: mbrankin
+    <mbrankin@cm2pxfyy7m.y.yelp> Co-authored-by: Luis Pérez
+    <luisp@yelp.com>
+
+ -- Matthew Brankin <mbrankin@yelp.com>  Thu, 17 Dec 2026 03:47:09 -0800
+
 paasta-tools (1.68.4) jammy; urgency=medium
 
   * 1.68.4 tagged with 'make release'
