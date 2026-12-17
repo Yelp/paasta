@@ -209,6 +209,8 @@ async def autoscaling_status(
     kube_client: kubernetes_tools.KubeClient,
     job_config: LongRunningServiceConfig,
     namespace: str,
+    *,
+    for_display: bool = False,
 ) -> KubernetesAutoscalingStatusDict:
     hpa = await kubernetes_tools.get_hpa(
         kube_client,
@@ -226,7 +228,7 @@ async def autoscaling_status(
 
     # Parse metrics sources, based on
     # https://github.com/kubernetes-client/python/blob/master/kubernetes/docs/V2beta2ExternalMetricSource.md#v2beta2externalmetricsource
-    parser = HPAMetricsParser(hpa)
+    parser = HPAMetricsParser(hpa, for_display=for_display)
 
     # https://github.com/python/mypy/issues/7217
     metrics_by_name: DefaultDict[str, HPAMetricsDict] = defaultdict(
@@ -753,7 +755,10 @@ async def kubernetes_status_v2(
     ):
         autoscaling_task = asyncio.create_task(
             autoscaling_status(
-                kube_client, job_config, job_config.get_kubernetes_namespace()
+                kube_client,
+                job_config,
+                job_config.get_kubernetes_namespace(),
+                for_display=True,
             )
         )
         tasks.append(autoscaling_task)  # type: ignore  # PAASTA-18698; ignoring due to unexpected type mismatch
@@ -1330,7 +1335,10 @@ async def kubernetes_status(
     ):
         try:
             kstatus["autoscaling_status"] = await autoscaling_status(
-                kube_client, job_config, job_config.get_kubernetes_namespace()
+                kube_client,
+                job_config,
+                job_config.get_kubernetes_namespace(),
+                for_display=True,
             )
         except Exception as e:
             kstatus[

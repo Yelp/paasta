@@ -1,6 +1,11 @@
 from typing import Optional
 
+from kubernetes.client import V2HorizontalPodAutoscaler
+from kubernetes.client import V2MetricTarget
+from kubernetes.client import V2MetricValueStatus
 from kubernetes.client import V2ObjectMetricStatus
+from kubernetes.client import V2ResourceMetricSource
+from kubernetes.client import V2ResourceMetricStatus
 from mypy_extensions import TypedDict
 
 
@@ -11,10 +16,15 @@ class HPAMetricsDict(TypedDict, total=False):
 
 
 class HPAMetricsParser:
-    def __init__(self, hpa):
-        self.NAME = "name"
-        self.TARGET = "target_value"
-        self.CURRENT = "current_value"
+    def __init__(
+        self, hpa: Optional[V2HorizontalPodAutoscaler], *, for_display: bool = False
+    ) -> None:
+        self._cpu_target_type: Optional[str] = None
+        if for_display and hpa is not None:
+            for metric in hpa.spec.metrics or []:
+                if metric.type == "Resource" and metric.resource.name == "cpu":
+                    self._cpu_target_type = metric.resource.target.type
+                    break
 
     def parse_target(self, metric) -> HPAMetricsDict:
         """
@@ -83,20 +93,33 @@ class HPAMetricsParser:
         status["name"] = metric_spec.metric.name
         status["current_value"] = metric_spec.current.average_value
 
-    def parse_resource_metric(self, metric_spec, status: HPAMetricsDict):
+    def _resource_value(
+        self, name: str, value: V2MetricTarget | V2MetricValueStatus
+    ) -> str:
+        if name == "cpu" and self._cpu_target_type == "Utilization":
+            utilization = value.average_utilization
+            return f"{utilization}%" if utilization is not None else "N/A"
+        if name == "cpu" and self._cpu_target_type == "AverageValue":
+            return (
+                str(value.average_value) if value.average_value is not None else "N/A"
+            )
+        raw_value = value.average_value or value.average_utilization
+        return str(raw_value) if raw_value else "N/A"
+
+    def parse_resource_metric(
+        self, metric_spec: V2ResourceMetricSource, status: HPAMetricsDict
+    ) -> None:
         status["name"] = metric_spec.name
-        status["target_value"] = (
-            metric_spec.target.average_value
-            if getattr(metric_spec.target, "average_value")
-            else metric_spec.target.average_utilization
+        status["target_value"] = self._resource_value(
+            metric_spec.name, metric_spec.target
         )
 
-    def parse_resource_metric_current(self, metric_spec, status: HPAMetricsDict):
+    def parse_resource_metric_current(
+        self, metric_spec: V2ResourceMetricStatus, status: HPAMetricsDict
+    ) -> None:
         status["name"] = metric_spec.name
-        status["current_value"] = (
-            metric_spec.current.average_value
-            if getattr(metric_spec.current, "average_value")
-            else metric_spec.current.average_utilization
+        status["current_value"] = self._resource_value(
+            metric_spec.name, metric_spec.current
         )
 
     def parse_object_metric(
