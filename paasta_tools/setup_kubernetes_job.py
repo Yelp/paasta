@@ -353,6 +353,7 @@ def setup_kube_deployments(
     metrics_interface: metrics_lib.BaseMetrics = metrics_lib.NoMetrics("paasta"),
     eks: bool = False,
     hpa_overrides: Optional[Dict[str, Dict[str, HpaOverride]]] = None,
+    raise_on_error: bool = False,
 ) -> bool:
 
     if not service_instance_configs_list:
@@ -474,6 +475,8 @@ def setup_kube_deployments(
                 app.update_related_api_objects(kube_client)
             except Exception:
                 log.exception(f"Error while processing: {app}")
+                if raise_on_error:
+                    raise
         if rate_limit > 0 and api_updates >= rate_limit:
             log.info(
                 f"Not doing any further updates as we reached the limit ({api_updates})"

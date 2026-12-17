@@ -27,6 +27,7 @@ About PaaSTA's Architecture
 
    about/*
    isolation
+   deployd
 
 PaaSTA Development
 ~~~~~~~~~~~~~~~~~~
