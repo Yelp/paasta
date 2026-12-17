@@ -203,7 +203,6 @@ def test_get_deployment_info_missing_docker_image_field():
         assert exc_info.value.err == 500
 
 
-@pytest.mark.xfail
 @mock.patch("paasta_tools.api.views.service.build_docker_tag", autospec=True)
 @mock.patch("paasta_tools.api.views.service.get_git_url", autospec=True)
 @mock.patch("paasta_tools.api.views.service.mark_for_deployment", autospec=True)
@@ -243,7 +242,6 @@ def test_trigger_deployment_success(
     )
 
 
-@pytest.mark.xfail
 @mock.patch("paasta_tools.api.views.service.get_git_url", autospec=True)
 @mock.patch("paasta_tools.api.views.service.mark_for_deployment", autospec=True)
 def test_trigger_deployment_raises_when_mark_fails(
@@ -265,7 +263,6 @@ def test_trigger_deployment_raises_when_mark_fails(
     assert exc_info.value.err == 500
 
 
-@pytest.mark.xfail
 @mock.patch("paasta_tools.api.views.service.get_git_url", autospec=True)
 @mock.patch("paasta_tools.api.views.service.rollback_deployment_impl", autospec=True)
 def test_rollback_deployment_returns_status(
@@ -296,7 +293,6 @@ def test_rollback_deployment_returns_status(
     )
 
 
-@pytest.mark.xfail
 @mock.patch("paasta_tools.api.views.service.get_git_url", autospec=True)
 @mock.patch("paasta_tools.api.views.service.rollback_deployment_impl", autospec=True)
 def test_rollback_deployment_returns_failure_flags(
