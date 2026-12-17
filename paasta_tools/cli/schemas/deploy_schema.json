@@ -182,6 +182,9 @@
         "auto_rollback_prior_deploy_groups": {
             "type": "boolean"
         },
+        "auto_rollback_on_timeout": {
+            "type": "boolean"
+        },
         "allow_no_verify_deploy": {
             "type": "boolean"
         },

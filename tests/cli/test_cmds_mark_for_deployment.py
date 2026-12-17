@@ -569,10 +569,10 @@ def test_MarkForDeployProcess_handles_wait_for_deployment_cancelled(
     mfdp = mark_for_deployment.MarkForDeploymentProcess(
         service="service",
         block=True,
-        # For this test, auto_rollback must be True so that the deploy_cancelled trigger takes us to start_rollback
-        # instead of deploy_errored.
+        # auto_rollback only controls SLO-based auto-rollbacks: with auto_rollback_on_timeout turned off, a timeout
+        # must still cancel the deploy rather than roll it back
         auto_rollback=True,
-        deploy_info=MagicMock(),
+        deploy_info={"pipeline": [], "auto_rollback_on_timeout": False},
         deploy_group=None,
         commit="abc123512",
         old_git_sha="asgdser23",
@@ -852,7 +852,7 @@ def test_MarkForDeployProcess_get_available_buttons_failing_slos_show_disable_ro
     mock_any_slo_failing.return_value = True
     mfdp = WrappedMarkForDeploymentProcess(
         service="service",
-        deploy_info=MagicMock(),
+        deploy_info={"pipeline": []},
         deploy_group="deploy_group",
         commit="commit",
         old_git_sha="old_git_sha",
@@ -877,7 +877,14 @@ def test_MarkForDeployProcess_get_available_buttons_failing_slos_show_disable_ro
     mock_any_slo_failing.return_value = True
     mfdp = WrappedMarkForDeploymentProcess(
         service="service",
-        deploy_info=MagicMock(),
+        # crashloop and timeout auto-rollbacks are on by default: turn them off so that no kind of auto-rollback
+        # is enabled
+        deploy_info={
+            "auto_rollback_on_timeout": False,
+            "pipeline": [
+                {"step": "deploy_group", "enable_crashloop_auto_rollback": False}
+            ],
+        },
         deploy_group="deploy_group",
         commit="commit",
         old_git_sha="old_git_sha",
@@ -1362,6 +1369,221 @@ def test_log_crashloop_rollback():
     )
 
 
+def _make_timeout_mfdp(deploy_config=None, old_git_sha="old_git_sha"):
+    """A MarkForDeploymentProcess for the timeout auto-rollback tests, where only the top-level deploy.yaml config
+    and whether there's a previous version to roll back to vary."""
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.get_instance_configs_for_service_in_deploy_group_all_clusters",
+        autospec=True,
+    ):
+        return WrappedMarkForDeploymentProcess(
+            service="service",
+            deploy_info={
+                "pipeline": [{"step": "deploy_group"}],
+                **(deploy_config or {}),
+            },
+            deploy_group="deploy_group",
+            commit="commit",
+            old_git_sha=old_git_sha,
+            git_url="git_url",
+            auto_rollback=False,
+            block=True,
+            soa_dir="soa_dir",
+            timeout=3600,
+            warn_pct=50,
+            auto_certify_delay=None,
+            auto_abandon_delay=600,
+            auto_rollback_delay=30,
+            authors=None,
+        )
+
+
+@pytest.mark.parametrize(
+    "deploy_config,system_config,old_git_sha,expected",
+    [
+        # on unless something turns it off
+        ({}, {}, "old_git_sha", True),
+        # turned off for this service
+        ({"auto_rollback_on_timeout": False}, {}, "old_git_sha", False),
+        # turned off for the whole cluster
+        ({}, {"auto_rollback_on_timeout": False}, "old_git_sha", False),
+        # turned off for the whole cluster, but turned on for this service
+        (
+            {"auto_rollback_on_timeout": True},
+            {"auto_rollback_on_timeout": False},
+            "old_git_sha",
+            True,
+        ),
+        # on by default, but this is a first deploy so there's nothing to roll back to
+        ({}, {}, None, False),
+    ],
+)
+def test_timeout_auto_rollback_config(
+    deploy_config,
+    system_config,
+    old_git_sha,
+    expected,
+    mock_periodically_update_slack,
+    mock_load_system_paasta_config,
+):
+    mock_load_system_paasta_config.return_value = utils.SystemPaastaConfig(
+        utils.SystemPaastaConfigDict(system_config),
+        "/mock/system/configs",
+    )
+
+    mfdp = _make_timeout_mfdp(deploy_config, old_git_sha=old_git_sha)
+
+    assert mfdp.timeout_auto_rollback_available is expected
+    assert mfdp.timeout_rollbacks_enabled() is expected
+
+
+def test_MarkForDeployProcess_timeout_triggers_rollback(
+    mock_periodically_update_slack,
+):
+    """When waiting for the new version times out, the state machine transitions to rollback."""
+
+    def simulate_timeout(*args, git_sha, **kwargs):
+        # only the new version times out: waiting for the automatic rollback finishes right away so that we don't
+        # loop forever :p
+        if git_sha == "commit":
+            raise TimeoutError
+
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.mark_for_deployment_shim",
+        autospec=True,
+        return_value=0,
+    ), patch(
+        "paasta_tools.cli.cmds.mark_for_deployment.rollback_deployment_shim",
+        autospec=True,
+        return_value=RollbackStatus.OK,
+    ), patch(
+        # unlike the crashloop version of this test, we go through the real do_wait_for_deployment() since that's
+        # where timeouts are told apart from someone cancelling the deploy
+        "paasta_tools.cli.cmds.mark_for_deployment.wait_for_deployment",
+        autospec=True,
+        side_effect=simulate_timeout,
+    ), patch(
+        "paasta_tools.cli.cmds.mark_for_deployment._log",
+        autospec=True,
+    ):
+        mfdp = _make_timeout_mfdp({"auto_rollback_on_timeout": True})
+
+        mfdp.run_timeout = 1
+        assert mfdp.run() == 1
+        assert "deploy_timed_out" in mfdp.trigger_history
+        assert "rollback_timeout_failure" in mfdp.trigger_history
+        assert "start_rollback" in mfdp.state_history
+        assert mfdp.rollback_type == RollbackTypes.AUTOMATIC_TIMEOUT_ROLLBACK
+
+
+@pytest.mark.parametrize(
+    "deploy_config,state",
+    [
+        # timeout-based auto-rollbacks are turned off, and waiting for the new version times out
+        ({"auto_rollback_on_timeout": False}, "deploying"),
+        # timeout-based auto-rollbacks are enabled, but it's waiting for a rollback that times out: we must not
+        # roll back again
+        ({"auto_rollback_on_timeout": True}, "rolling_back"),
+    ],
+)
+def test_MarkForDeployProcess_timeout_cancels_deploy_when_not_rolling_back(
+    deploy_config,
+    state,
+    mock_periodically_update_slack,
+):
+    mfdp = _make_timeout_mfdp(deploy_config)
+    mfdp.state = state
+
+    mfdp.trigger("deploy_timed_out")
+    assert not mfdp.is_timer_running()
+    assert mfdp.state == "deploy_cancelled"
+
+
+@pytest.mark.parametrize(
+    "button_trigger",
+    [
+        # the only button shown during the countdown
+        "skip_auto_rollback_button_clicked",
+        # hidden during the countdown, but a click can still land just as the deploy times out
+        "disable_auto_rollbacks_button_clicked",
+        # same as above
+        "forward_button_clicked",
+    ],
+)
+def test_MarkForDeployProcess_cancelling_timeout_rollback_cancels_deploy(
+    button_trigger,
+    mock_periodically_update_slack,
+):
+    """Nothing is waiting for the deploy after a timeout, so cancelling the rollback countdown must end the deploy."""
+    mfdp = _make_timeout_mfdp({"auto_rollback_on_timeout": True})
+    mfdp.state = "deploying"
+
+    mfdp.trigger("deploy_timed_out")
+    assert mfdp.is_timer_running("rollback_timeout_failure")
+    assert mfdp.state == "deploying"
+
+    mfdp.trigger(button_trigger)
+    assert not mfdp.is_timer_running()
+    assert mfdp.state == "deploy_cancelled"
+    # let the event loop run any timers that are still (incorrectly) scheduled: the cancelled countdown must not
+    # fire and roll us back
+    mfdp.event_loop.run_until_complete(asyncio.sleep(0.01))
+    assert "rollback_timeout_failure" not in mfdp.trigger_history
+    assert mfdp.state == "deploy_cancelled"
+
+
+def test_MarkForDeployProcess_timeout_rollback_countdown_only_shows_skip_button(
+    mock_periodically_update_slack,
+):
+    mfdp = _make_timeout_mfdp({"auto_rollback_on_timeout": True})
+    mfdp.state = "deploying"
+    assert "skip_auto_rollback" not in mfdp.get_available_buttons()
+
+    mfdp.trigger("deploy_timed_out")
+    assert mfdp.get_available_buttons() == ["skip_auto_rollback"]
+
+
+def test_MarkForDeployProcess_cancel_timed_out_deploy_only_cancels_timed_out_deploys(
+    mock_periodically_update_slack,
+):
+    mfdp = _make_timeout_mfdp({"auto_rollback_on_timeout": True})
+    mfdp.state = "deploying"
+
+    # we're still waiting for the new version: there's nothing to cancel
+    mfdp.cancel_timed_out_deploy()
+    assert mfdp.state == "deploying"
+
+    # we're counting down to roll back for another reason: the deploy hasn't timed out, so it must carry on
+    mfdp.start_auto_rollback_countdown("rollback_slo_failure")
+    mfdp.cancel_timed_out_deploy()
+    assert mfdp.is_timer_running("rollback_slo_failure")
+    assert mfdp.state == "deploying"
+
+    # the deploy timed out and we're counting down to roll it back: calling that off ends the deploy
+    mfdp.trigger("deploy_timed_out")
+    mfdp.cancel_timed_out_deploy()
+    assert not mfdp.is_timer_running("rollback_timeout_failure")
+    assert mfdp.state == "deploy_cancelled"
+
+
+def test_log_timeout_rollback():
+    mfdp = _make_timeout_mfdp()
+
+    with patch(
+        "paasta_tools.cli.cmds.mark_for_deployment._log_audit",
+        autospec=True,
+    ) as mock_log_audit:
+        mfdp.log_timeout_rollback()
+
+    mock_log_audit.assert_called_once()
+    call_kwargs = mock_log_audit.call_args[1]
+    assert call_kwargs["action"] == "rollback"
+    assert (
+        call_kwargs["action_details"]["rollback_type"]
+        == RollbackTypes.AUTOMATIC_TIMEOUT_ROLLBACK.value
+    )
+
+
 def test_alertmanager_rollback_config_defaults(
     mock_periodically_update_slack,
 ):
@@ -1514,9 +1736,13 @@ def test_MarkForDeployProcess_auto_rollback_buttons_toggle_every_kind_of_rollbac
     mfdp = WrappedMarkForDeploymentProcess(
         service="service",
         deploy_info={
+            "auto_rollback_on_timeout": True,
             "pipeline": [
-                {"step": "deploy_group", "enable_crashloop_auto_rollback": True}
-            ]
+                {
+                    "step": "deploy_group",
+                    "enable_crashloop_auto_rollback": True,
+                }
+            ],
         },
         deploy_group="deploy_group",
         commit="commit",
@@ -1562,11 +1788,12 @@ def test_MarkForDeployProcess_auto_rollback_buttons_toggle_every_kind_of_rollbac
 
     # enabling turns on both SLO-based and AlertManager-based rollbacks, even though
     # AlertManager-based rollbacks weren't configured - so the watcher is started on click
-    # (crashloop-based rollbacks are configured, so they're turned back on too)
+    # (crashloop-based and timeout-based rollbacks are configured, so they're turned back on too)
     mfdp.trigger("enable_auto_rollbacks_button_clicked")
     assert mfdp.auto_rollbacks_enabled()
     assert mfdp.alertmanager_rollbacks_enabled()
     assert mfdp.crashloop_rollbacks_enabled()
+    assert mfdp.timeout_rollbacks_enabled()
     mock_alertmanager_watcher_threads.assert_called_once()
 
     # crashloop countdowns can be disabled too - even when nothing else is failing
