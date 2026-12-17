@@ -191,6 +191,9 @@
                 "verify",
                 "no-verify"
             ]
+        },
+        "deploy_via_api": {
+            "type": "boolean"
         }
     },
     "required": [
