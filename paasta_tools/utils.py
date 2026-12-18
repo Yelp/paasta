@@ -2087,6 +2087,7 @@ class SystemPaastaConfigDict(TypedDict, total=False):
     private_docker_registries: List[str]
     unhealthy_pod_eviction_policy: str
     reconciled_iam_service_account_namespaces: List[str]
+    known_machine_users: List[str]
 
 
 def load_system_paasta_config(
@@ -2935,6 +2936,10 @@ class SystemPaastaConfig:
         Defaults to IfHealthyBudget
         """
         return self.config_dict.get("unhealthy_pod_eviction_policy", "IfHealthyBudget")
+
+    def get_known_machine_users(self) -> List[str]:
+        """Get known machine users used for running legacy workflows"""
+        return self.config_dict.get("known_machine_users", [])
 
 
 def _run(

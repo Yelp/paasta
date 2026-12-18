@@ -22,7 +22,7 @@ from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
 
 @mock.patch("paasta_tools.cli.cmds.autoscale.figure_out_service_name", autospec=True)
 @mock.patch(
-    "paasta_tools.cli.cmds.autoscale.client.get_paasta_oapi_client", autospec=True
+    "paasta_tools.cli.cmds.autoscale.get_paasta_oapi_client_with_auth", autospec=True
 )
 @mock.patch("paasta_tools.cli.cmds.autoscale._log_audit", autospec=True)
 @pytest.mark.parametrize(
@@ -74,7 +74,7 @@ def test_paasta_autoscale(
 
 @mock.patch("paasta_tools.cli.cmds.autoscale.figure_out_service_name", autospec=True)
 @mock.patch(
-    "paasta_tools.cli.cmds.autoscale.client.get_paasta_oapi_client", autospec=True
+    "paasta_tools.cli.cmds.autoscale.get_paasta_oapi_client_with_auth", autospec=True
 )
 @mock.patch("paasta_tools.cli.cmds.autoscale._log_audit", autospec=True)
 def test_paasta_autoscale_no_config(
