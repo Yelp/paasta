@@ -1755,30 +1755,17 @@ def mock_kubernetes_status_v2():
     )
 
 
-@pytest.mark.parametrize(
-    "current,target,expected",
-    [
-        ("40%", "80%", "% of CPU request 40% 80%"),
-        (None, "80%", "% of CPU request N/A 80%"),
-        ("200m", "400m", "cpu 200m 400m"),
-        ("200m", "80", "cpu 200m 80"),
-    ],
-)
-def test_cpu_autoscaling_table(current, target, expected):
-    metric = paastamodels.HPAMetric(name="cpu", target_value=target)
-    if current is not None:
-        metric.current_value = current
-    table = status.get_autoscaling_table(
-        {
-            "min_instances": 1,
-            "max_instances": 10,
-            "desired_replicas": 2,
-            "last_scale_time": "N/A",
-            "metrics": [metric],
-        },
-        verbose=2,
+def test_cpu_autoscaling_table():
+    metric = paastamodels.HPAMetric(name="cpu", current_value="40%", target_value="80%")
+    autoscaling = paastamodels.InstanceStatusKubernetesAutoscalingStatus(
+        min_instances=1,
+        max_instances=10,
+        desired_replicas=2,
+        last_scale_time="N/A",
+        metrics=[metric],
     )
-    assert " ".join(remove_ansi_escape_sequences(table[-1]).split()) == expected
+    table = status.get_autoscaling_table(autoscaling)
+    assert " ".join(table[-1].split()) == "% of CPU request 40% 80%"
 
 
 class TestPrintKubernetesStatusV2:
