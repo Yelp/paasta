@@ -52,6 +52,7 @@ from paasta_tools.cassandraclustereks_tools import (
     load_cassandraclustereks_instance_config,
 )
 from paasta_tools.cli.authentication import get_pod_identity_auth_token
+from paasta_tools.cli.authentication import get_service_auth_token
 from paasta_tools.cli.authentication import get_sso_auth_token
 from paasta_tools.deployment_utils import RollbackStatus
 from paasta_tools.deployment_utils import issue_state_change_for_service
@@ -89,6 +90,7 @@ from paasta_tools.utils import get_service_instance_list
 from paasta_tools.utils import list_all_instances_for_service
 from paasta_tools.utils import list_clusters
 from paasta_tools.utils import list_services
+from paasta_tools.utils import load_system_paasta_config
 from paasta_tools.utils import validate_service_instance
 
 log = logging.getLogger(__name__)
@@ -1090,6 +1092,12 @@ def in_kubernetes_pod() -> bool:
     )
 
 
+def is_known_machine_user(system_paasta_config: SystemPaastaConfig = None) -> bool:
+    """Check for known machine users that may invoke PaaSTA tools"""
+    system_paasta_config = system_paasta_config or load_system_paasta_config()
+    return getpass.getuser() in system_paasta_config.get_known_machine_users()
+
+
 def get_paasta_oapi_client_with_auth(
     cluster: str = None,
     system_paasta_config: SystemPaastaConfig = None,
@@ -1098,7 +1106,11 @@ def get_paasta_oapi_client_with_auth(
     auth_token = (
         get_pod_identity_auth_token()
         if in_kubernetes_pod()
-        else get_sso_auth_token(paasta_apis=True)
+        else (
+            get_service_auth_token()
+            if is_known_machine_user(system_paasta_config)
+            else get_sso_auth_token(paasta_apis=True)
+        )
     )
     return get_paasta_oapi_client(
         cluster=cluster,

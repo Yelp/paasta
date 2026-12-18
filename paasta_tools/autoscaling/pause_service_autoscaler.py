@@ -6,7 +6,8 @@ import pytz
 from tzlocal import get_localzone as tzlocal_get_localzone
 
 import paasta_tools.paastaapi.models as paastamodels
-from paasta_tools.api import client
+from paasta_tools.api.client import get_paasta_oapi_client
+from paasta_tools.cli.utils import get_paasta_oapi_client_with_auth
 
 
 def get_localzone():
@@ -25,7 +26,7 @@ def print_paused_message(pause_time):
 
 
 def get_service_autoscale_pause_time(cluster):
-    api = client.get_paasta_oapi_client(cluster=cluster, http_res=True)
+    api = get_paasta_oapi_client(cluster=cluster, http_res=True)
     if not api:
         print("Could not connect to paasta api. Maybe you misspelled the cluster?")
         return 1
@@ -46,7 +47,7 @@ def get_service_autoscale_pause_time(cluster):
 
 
 def update_service_autoscale_pause_time(cluster, mins):
-    api = client.get_paasta_oapi_client(cluster=cluster, http_res=True)
+    api = get_paasta_oapi_client_with_auth(cluster=cluster, http_res=True)
     if not api:
         print("Could not connect to paasta api. Maybe you misspelled the cluster?")
         return 1
@@ -62,7 +63,7 @@ def update_service_autoscale_pause_time(cluster, mins):
 
 
 def delete_service_autoscale_pause_time(cluster):
-    api = client.get_paasta_oapi_client(cluster=cluster, http_res=True)
+    api = get_paasta_oapi_client_with_auth(cluster=cluster, http_res=True)
     if not api:
         print("Could not connect to paasta api. Maybe you misspelled the cluster?")
         return 1
