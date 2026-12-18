@@ -1510,18 +1510,26 @@ def get_autoscaling_table(
     ]
     if show_dashboard:
         table.append("       Dashboard: y/was-it-the-autoscaler")
-    if autoscaling_status["metrics"]:
-        table.append("       Metrics:")
+    metrics = autoscaling_status.get("metrics")
+    if not metrics:
+        return table
 
+    table.append("       Metrics:")
     rows = [["Metric", "Current", "Target"]]
     na = PaastaColors.red("N/A")
-    for metric in autoscaling_status["metrics"]:
+    for metric in metrics:
         name: str = metric["name"]
-        current: Optional[str] = metric.get("current_value")
-        target: Optional[str] = metric.get("target_value")
-        if name == "cpu" and target and target.endswith("%"):
-            name = "% of CPU request"
-        rows.append([name, current or na, target or na])
+        target_percent: Optional[int] = metric.get("target_utilization")
+        if target_percent is not None:
+            resource = "CPU" if name == "cpu" else name
+            name = f"% of {resource} request"
+            current_percent: Optional[int] = metric.get("current_utilization")
+            current = f"{current_percent}%" if current_percent is not None else na
+            target = f"{target_percent}%"
+        else:
+            current = metric.get("current_value") or na
+            target = metric.get("target_value") or na
+        rows.append([name, current, target])
     table.extend("         " + line for line in format_table(rows))
     return table
 

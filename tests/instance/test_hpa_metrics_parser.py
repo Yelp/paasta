@@ -19,7 +19,7 @@ from paasta_tools.instance.hpa_metrics_parser import HPAMetricsParser
 
 @pytest.fixture
 def parser():
-    return HPAMetricsParser(hpa=None)
+    return HPAMetricsParser()
 
 
 def test_parse_target_external_metric_value(parser):
@@ -79,13 +79,22 @@ def test_parse_target_resource_metric(parser):
             name="cpu",
             target=V2MetricTarget(
                 type="Utilization",
-                average_utilization=0.5,
+                average_utilization=50,
             ),
         ),
     )
     status = parser.parse_target(metric_spec)
-    assert status["name"] == "cpu"
-    assert status["target_value"] == "0.5"
+    assert status == {"name": "cpu", "target_value": "50", "target_utilization": 50}
+
+
+def test_average_value_target_has_no_utilization(parser):
+    spec = V2MetricSpec(
+        type="Resource",
+        resource=V2ResourceMetricSource(
+            name="cpu", target=V2MetricTarget(type="AverageValue", average_value="400m")
+        ),
+    )
+    assert parser.parse_target(spec) == {"name": "cpu", "target_value": "400m"}
 
 
 def test_parse_target_object_metric(parser):
@@ -159,14 +168,13 @@ def test_parse_current_resource_metric(parser):
         type="Resource",
         resource=V2ResourceMetricStatus(
             current=V2MetricValueStatus(
-                average_utilization=0.4,
+                average_utilization=40,
             ),
             name="cpu",
         ),
     )
     status = parser.parse_current(metric_status)
-    assert status["name"] == "cpu"
-    assert status["current_value"] == "0.4"
+    assert status == {"name": "cpu", "current_value": "40", "current_utilization": 40}
 
 
 def test_parse_current_object_metric(parser):
@@ -186,10 +194,8 @@ def test_parse_current_object_metric(parser):
     assert status["current_value"] == "0.1"
 
 
-def test_parse_current_empty_string_metric(parser):
-    metric_status = V2MetricStatus(
-        type="",
-    )
-
-    status = parser.parse_current(metric_status)
-    assert status is None
+@pytest.mark.parametrize(
+    "metric", [None, V2MetricStatus(type=""), V2MetricStatus(type="Resource")]
+)
+def test_parse_current_skips_missing_metric_data(parser, metric):
+    assert parser.parse_current(metric) is None

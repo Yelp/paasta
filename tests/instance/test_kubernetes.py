@@ -170,39 +170,36 @@ def test_instance_status_cr_and_kubernetes(mock_kubernetes_status, mock_cr_statu
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "target_type,utilization,for_display,expected",
-    [
-        ("Utilization", 40, True, ("40%", "80%")),
-        ("Utilization", 0, True, ("0%", "80%")),
-        ("Utilization", None, True, ("N/A", "80%")),
-        ("AverageValue", 40, True, ("200m", "400m")),
-        ("Utilization", 40, False, ("200m", "80")),
-    ],
+    "resource,quantity,utilization",
+    [("cpu", "200m", 40), ("memory", "512Mi", 50), ("cpu", "0", 0)],
 )
-async def test_cpu_autoscaling_status(target_type, utilization, for_display, expected):
-    target = V2MetricTarget(type=target_type)
-    if target_type == "Utilization":
-        target.average_utilization = 80
-    else:
-        target.average_value = "400m"
-    current = V2MetricValueStatus(average_utilization=utilization, average_value="200m")
+async def test_resource_autoscaling_status(resource, quantity, utilization):
+    target = V2MetricTarget(type="Utilization", average_utilization=80)
+    current = V2MetricValueStatus(
+        average_utilization=utilization, average_value=quantity
+    )
     hpa = mock.Mock()
     hpa.spec.metrics = [
-        Struct(type="Resource", resource=Struct(name="cpu", target=target))
+        Struct(type="Resource", resource=Struct(name=resource, target=target))
     ]
     hpa.status.current_metrics = [
-        Struct(type="Resource", resource=Struct(name="cpu", current=current))
+        None,
+        Struct(type="Resource", resource=Struct(name=resource, current=current)),
     ]
     hpa.status.last_scale_time = None
     with mock.patch(
         "paasta_tools.kubernetes_tools.get_hpa", autospec=True, return_value=hpa
     ):
-        status = await pik.autoscaling_status(
-            mock.Mock(), mock.Mock(), "test", for_display=for_display
-        )
-    (metric,) = status["metrics"]
-    assert metric["name"] == "cpu"
-    assert (metric["current_value"], metric["target_value"]) == expected
+        status = await pik.autoscaling_status(mock.Mock(), mock.Mock(), "test")
+    assert status["metrics"] == [
+        {
+            "name": resource,
+            "current_value": quantity,
+            "target_value": "80",
+            "current_utilization": utilization,
+            "target_utilization": 80,
+        }
+    ]
 
 
 def test_kubernetes_status():
