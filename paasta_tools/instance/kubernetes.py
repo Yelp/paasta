@@ -23,6 +23,8 @@ from kubernetes.client import V1ControllerRevision
 from kubernetes.client import V1Pod
 from kubernetes.client import V1Probe
 from kubernetes.client import V1ReplicaSet
+from kubernetes.client import V2MetricTarget
+from kubernetes.client import V2MetricValueStatus
 from kubernetes.client.rest import ApiException
 from mypy_extensions import TypedDict
 
@@ -205,10 +207,22 @@ def restart_replica_by_name(
     )
 
 
+def _cpu_status_value(
+    value: V2MetricTarget | V2MetricValueStatus, target_type: str
+) -> str:
+    if target_type == "Utilization":
+        percent: Optional[int] = value.average_utilization
+        return f"{percent}%" if percent is not None else "N/A"
+    quantity: Optional[str] = value.average_value
+    return quantity if quantity is not None else "N/A"
+
+
 async def autoscaling_status(
     kube_client: kubernetes_tools.KubeClient,
     job_config: LongRunningServiceConfig,
     namespace: str,
+    *,
+    for_display: bool = False,
 ) -> KubernetesAutoscalingStatusDict:
     hpa = await kubernetes_tools.get_hpa(
         kube_client,
@@ -224,27 +238,33 @@ async def autoscaling_status(
             last_scale_time="unknown (could not find HPA object)",
         )
 
-    # Parse metrics sources, based on
-    # https://github.com/kubernetes-client/python/blob/master/kubernetes/docs/V2beta2ExternalMetricSource.md#v2beta2externalmetricsource
     parser = HPAMetricsParser(hpa)
+    metrics_by_name: Dict[str, HPAMetricsDict] = {}
+    cpu_target_type: Optional[str] = None
+    for spec in hpa.spec.metrics or []:
+        if for_display and spec.type == "Resource" and spec.resource.name == "cpu":
+            cpu_target_type = spec.resource.target.type
+            metrics_by_name["cpu"] = HPAMetricsDict(
+                name="cpu",
+                target_value=_cpu_status_value(spec.resource.target, cpu_target_type),
+            )
+        else:
+            target = parser.parse_target(spec)
+            metrics_by_name[target["name"]] = target
 
-    # https://github.com/python/mypy/issues/7217
-    metrics_by_name: DefaultDict[str, HPAMetricsDict] = defaultdict(
-        lambda: HPAMetricsDict()
-    )
-
-    if hpa.spec.metrics is not None:
-        for metric_spec in hpa.spec.metrics:
-            parsed = parser.parse_target(metric_spec)
-            metrics_by_name[parsed["name"]].update(parsed)
-
-    if hpa.status.current_metrics is not None:
-        for metric_spec in hpa.status.current_metrics:
-            parsed = parser.parse_current(metric_spec)
-            if parsed is not None:
-                metrics_by_name[parsed["name"]].update(parsed)
-
-    metric_stats = list(metrics_by_name.values())
+    for metric in hpa.status.current_metrics or []:
+        if (
+            cpu_target_type
+            and metric.type == "Resource"
+            and metric.resource.name == "cpu"
+        ):
+            metrics_by_name["cpu"]["current_value"] = _cpu_status_value(
+                metric.resource.current, cpu_target_type
+            )
+        else:
+            current = parser.parse_current(metric)
+            if current is not None:
+                metrics_by_name.setdefault(current["name"], {}).update(current)
 
     last_scale_time = (
         hpa.status.last_scale_time.replace(tzinfo=pytz.UTC).isoformat()
@@ -255,7 +275,7 @@ async def autoscaling_status(
     return KubernetesAutoscalingStatusDict(
         min_instances=hpa.spec.min_replicas,
         max_instances=hpa.spec.max_replicas,
-        metrics=metric_stats,
+        metrics=list(metrics_by_name.values()),
         desired_replicas=hpa.status.desired_replicas,
         last_scale_time=last_scale_time,
     )
@@ -753,7 +773,10 @@ async def kubernetes_status_v2(
     ):
         autoscaling_task = asyncio.create_task(
             autoscaling_status(
-                kube_client, job_config, job_config.get_kubernetes_namespace()
+                kube_client,
+                job_config,
+                job_config.get_kubernetes_namespace(),
+                for_display=True,
             )
         )
         tasks.append(autoscaling_task)  # type: ignore  # PAASTA-18698; ignoring due to unexpected type mismatch
@@ -1330,7 +1353,10 @@ async def kubernetes_status(
     ):
         try:
             kstatus["autoscaling_status"] = await autoscaling_status(
-                kube_client, job_config, job_config.get_kubernetes_namespace()
+                kube_client,
+                job_config,
+                job_config.get_kubernetes_namespace(),
+                for_display=True,
             )
         except Exception as e:
             kstatus[

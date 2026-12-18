@@ -1755,6 +1755,19 @@ def mock_kubernetes_status_v2():
     )
 
 
+def test_cpu_autoscaling_table():
+    metric = paastamodels.HPAMetric(name="cpu", current_value="40%", target_value="80%")
+    autoscaling = paastamodels.InstanceStatusKubernetesAutoscalingStatus(
+        min_instances=1,
+        max_instances=10,
+        desired_replicas=2,
+        last_scale_time="N/A",
+        metrics=[metric],
+    )
+    table = status.get_autoscaling_table(autoscaling)
+    assert " ".join(table[-1].split()) == "% of CPU request 40% 80%"
+
+
 class TestPrintKubernetesStatusV2:
     @mock.patch("paasta_tools.cli.cmds.status.get_sl2_dashboard", autospec=True)
     def test_error(self, mock_get_sl2_dashboard, mock_kubernetes_status_v2):

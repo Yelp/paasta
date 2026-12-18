@@ -18,6 +18,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 import requests.exceptions
+from kubernetes.client import V2MetricTarget
+from kubernetes.client import V2MetricValueStatus
 
 import paasta_tools.instance.kubernetes as pik
 from paasta_tools import utils
@@ -164,6 +166,43 @@ def test_instance_status_cr_and_kubernetes(mock_kubernetes_status, mock_cr_statu
     pik.instance_status(**kwargs)
     assert len(mock_cr_status.mock_calls) == 1
     assert len(mock_kubernetes_status.mock_calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "target_type,utilization,for_display,expected",
+    [
+        ("Utilization", 40, True, ("40%", "80%")),
+        ("Utilization", 0, True, ("0%", "80%")),
+        ("Utilization", None, True, ("N/A", "80%")),
+        ("AverageValue", 40, True, ("200m", "400m")),
+        ("Utilization", 40, False, ("200m", "80")),
+    ],
+)
+async def test_cpu_autoscaling_status(target_type, utilization, for_display, expected):
+    target = V2MetricTarget(type=target_type)
+    if target_type == "Utilization":
+        target.average_utilization = 80
+    else:
+        target.average_value = "400m"
+    current = V2MetricValueStatus(average_utilization=utilization, average_value="200m")
+    hpa = mock.Mock()
+    hpa.spec.metrics = [
+        Struct(type="Resource", resource=Struct(name="cpu", target=target))
+    ]
+    hpa.status.current_metrics = [
+        Struct(type="Resource", resource=Struct(name="cpu", current=current))
+    ]
+    hpa.status.last_scale_time = None
+    with mock.patch(
+        "paasta_tools.kubernetes_tools.get_hpa", autospec=True, return_value=hpa
+    ):
+        status = await pik.autoscaling_status(
+            mock.Mock(), mock.Mock(), "test", for_display=for_display
+        )
+    (metric,) = status["metrics"]
+    assert metric["name"] == "cpu"
+    assert (metric["current_value"], metric["target_value"]) == expected
 
 
 def test_kubernetes_status():
