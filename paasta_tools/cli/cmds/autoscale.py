@@ -21,9 +21,9 @@ import pytz
 from pytimeparse.timeparse import timeparse
 
 import paasta_tools.paastaapi.models as paastamodels
-from paasta_tools.api import client
 from paasta_tools.cli.utils import figure_out_service_name
 from paasta_tools.cli.utils import get_instance_configs_for_service
+from paasta_tools.cli.utils import get_paasta_oapi_client_with_auth
 from paasta_tools.cli.utils import lazy_choices_completer
 from paasta_tools.cli.utils import list_instances
 from paasta_tools.utils import DEFAULT_SOA_DIR
@@ -157,7 +157,7 @@ def paasta_autoscale(args):
         )
         return 1
 
-    api = client.get_paasta_oapi_client(
+    api = get_paasta_oapi_client_with_auth(
         cluster=args.cluster,
         http_res=True,
     )
