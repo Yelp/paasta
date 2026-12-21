@@ -1521,8 +1521,7 @@ def get_autoscaling_table(
         name: str = metric["name"]
         target_percent: Optional[int] = metric.get("target_utilization")
         if target_percent is not None:
-            resource = "CPU" if name == "cpu" else name
-            name = f"% of {resource} request"
+            name = f"% of {name} request"
             current_percent: Optional[int] = metric.get("current_utilization")
             current = f"{current_percent}%" if current_percent is not None else na
             target = f"{target_percent}%"
