@@ -841,17 +841,17 @@ def test_filter_actually_running_replicasets():
 
 
 @pytest.mark.asyncio
-async def test_get_pod_status_mesh_ready(event_loop):
+@pytest.mark.parametrize(
+    "backends,expected_mesh_ready",
+    [({"1.2.3.4"}, True), ({"0.0.0.0"}, False), (set(), False), (None, None)],
+)
+async def test_get_pod_status_mesh_ready(backends, expected_mesh_ready):
     with mock.patch(
-        "paasta_tools.instance.kubernetes.get_pod_containers",
-        new_callable=AsyncMock,
-        autospec=None,
+        "paasta_tools.instance.kubernetes.get_pod_containers", autospec=True
     ) as mock_get_pod_containers, mock.patch(
         "paasta_tools.kubernetes_tools.is_pod_scheduled", autospec=True
     ) as mock_is_pod_scheduled, mock.patch(
-        "paasta_tools.kubernetes_tools.get_pod_event_messages",
-        new_callable=AsyncMock,
-        autospec=None,
+        "paasta_tools.instance.kubernetes.get_pod_event_messages", autospec=True
     ) as mock_get_pod_event_messages:
         mock_get_pod_containers.return_value = []
         mock_get_pod_event_messages.return_value = []
@@ -863,10 +863,10 @@ async def test_get_pod_status_mesh_ready(event_loop):
         mock_ready_condition.status = "True"
         mock_kube_client = mock.MagicMock()
         mock_pod.status.conditions = [mock_ready_condition]
-        backends_task = wrap_value_in_task([{"address": "0.0.0.0"}])
+        backends_task = wrap_value_in_task(backends) if backends is not None else None
         status = await pik.get_pod_status(mock_pod, backends_task, mock_kube_client, 10)
     assert status["ready"]
-    assert not status["mesh_ready"]
+    assert status["mesh_ready"] is expected_mesh_ready
 
 
 def test_kubernetes_mesh_status_include_envoy():

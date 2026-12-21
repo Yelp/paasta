@@ -4,6 +4,7 @@ from asyncio.tasks import Task
 from collections import defaultdict
 from enum import Enum
 from typing import Any
+from typing import Awaitable
 from typing import DefaultDict
 from typing import Dict
 from typing import Iterable
@@ -363,7 +364,7 @@ async def job_status(
 
 
 async def get_backends_from_mesh_status(
-    mesh_status_task: "asyncio.Future[Dict[str, Any]]",
+    mesh_status_task: Awaitable[Mapping[str, Any]],
 ) -> Set[str]:
     status = await mesh_status_task
     if status.get("locations"):
@@ -384,7 +385,7 @@ async def mesh_status(
     instance: str,
     job_config: LongRunningServiceConfig,
     service_namespace_config: ServiceNamespaceConfig,
-    pods_task: "asyncio.Future[V1Pod]",
+    pods_task: asyncio.Future[Sequence[V1Pod]],
     settings: Any,
     should_return_individual_backends: bool = False,
 ) -> Mapping[str, Any]:
@@ -744,7 +745,7 @@ async def kubernetes_status_v2(
     else:
         relevant_namespaces = {job_config.get_kubernetes_namespace()}
 
-    tasks: List["asyncio.Future[Dict[str, Any]]"] = []
+    tasks: List[Awaitable[object]] = []
 
     if (
         verbose > 1
@@ -756,7 +757,7 @@ async def kubernetes_status_v2(
                 kube_client, job_config, job_config.get_kubernetes_namespace()
             )
         )
-        tasks.append(autoscaling_task)  # type: ignore  # PAASTA-18698; ignoring due to unexpected type mismatch
+        tasks.append(autoscaling_task)
     else:
         autoscaling_task = None
 
@@ -768,7 +769,7 @@ async def kubernetes_status_v2(
             namespaces=relevant_namespaces,
         )
     )
-    tasks.append(pods_task)  # type: ignore  # PAASTA-18698; ignoring due to unexpected type mismatch
+    tasks.append(pods_task)
 
     service_namespace_config = kubernetes_tools.load_service_namespace_config(
         service=service,
@@ -789,9 +790,9 @@ async def kubernetes_status_v2(
             )
         )
         backends_task = asyncio.create_task(
-            get_backends_from_mesh_status(mesh_status_task)  # type: ignore  # PAASTA-18698; ignoring due to unexpected type mismatch
+            get_backends_from_mesh_status(mesh_status_task)
         )
-        tasks.extend([mesh_status_task, backends_task])  # type: ignore  # PAASTA-18698; ignoring due to unexpected type mismatch
+        tasks.extend([mesh_status_task, backends_task])
     else:
         mesh_status_task = None
         backends_task = None
@@ -800,7 +801,7 @@ async def kubernetes_status_v2(
         pod_status_by_sha_and_readiness_task = asyncio.create_task(
             get_pod_status_tasks_by_sha_and_readiness(
                 pods_task,
-                backends_task,  # type: ignore  # PAASTA-18698; ignoring due to unexpected type mismatch
+                backends_task,
                 kube_client,
                 verbose,
             )
@@ -811,16 +812,16 @@ async def kubernetes_status_v2(
                 service=service,
                 instance=instance,
                 namespaces=relevant_namespaces,
-                pod_status_by_sha_and_readiness_task=pod_status_by_sha_and_readiness_task,  # type: ignore  # PAASTA-18698; ignoring due to unexpected type mismatch
+                pod_status_by_sha_and_readiness_task=pod_status_by_sha_and_readiness_task,
                 container_port=job_config.get_container_port(),
             )
         )
-        tasks.extend([pod_status_by_sha_and_readiness_task, versions_task])  # type: ignore  # PAASTA-18698; ignoring due to unexpected type mismatch
+        tasks.extend([pod_status_by_sha_and_readiness_task, versions_task])
     else:
         pod_status_by_replicaset_task = asyncio.create_task(
             get_pod_status_tasks_by_replicaset(
                 pods_task,
-                backends_task,  # type: ignore  # PAASTA-18698; ignoring due to unexpected type mismatch
+                backends_task,
                 kube_client,
                 verbose,
             )
@@ -831,11 +832,11 @@ async def kubernetes_status_v2(
                 service=service,
                 instance=instance,
                 namespaces=relevant_namespaces,
-                pod_status_by_replicaset_task=pod_status_by_replicaset_task,  # type: ignore  # PAASTA-18698; ignoring due to unexpected type mismatch
+                pod_status_by_replicaset_task=pod_status_by_replicaset_task,
                 container_port=job_config.get_container_port(),
             )
         )
-        tasks.extend([pod_status_by_replicaset_task, versions_task])  # type: ignore  # PAASTA-18698; ignoring due to unexpected type mismatch
+        tasks.extend([pod_status_by_replicaset_task, versions_task])
 
     await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -876,17 +877,18 @@ async def kubernetes_status_v2(
     return status
 
 
+PodStatusTask = Task[Dict[str, Any]]
+
+
 async def get_pod_status_tasks_by_replicaset(
-    pods_task: "asyncio.Future[V1Pod]",
-    backends_task: "asyncio.Future[Dict[str, Any]]",
+    pods_task: asyncio.Future[Sequence[V1Pod]],
+    backends_task: Optional[asyncio.Future[Set[str]]],
     client: kubernetes_tools.KubeClient,
     verbose: int,
-) -> Dict[str, List["asyncio.Future[Dict[str, Any]]"]]:
+) -> Dict[str, List[PodStatusTask]]:
     num_tail_lines = calculate_tail_lines(verbose)
     pods = await pods_task
-    tasks_by_replicaset: DefaultDict[
-        str, List["asyncio.Future[Dict[str, Any]]"]
-    ] = defaultdict(list)
+    tasks_by_replicaset: DefaultDict[str, List[PodStatusTask]] = defaultdict(list)
     for pod in pods:
         for owner_reference in pod.metadata.owner_references:
             if owner_reference.kind == "ReplicaSet":
@@ -903,7 +905,7 @@ async def get_versions_for_replicasets(
     service: str,
     instance: str,
     namespaces: Iterable[str],
-    pod_status_by_replicaset_task: "asyncio.Future[Mapping[str, Sequence[asyncio.Future[Dict[str, Any]]]]]",
+    pod_status_by_replicaset_task: Awaitable[Mapping[str, Sequence[PodStatusTask]]],
     container_port: Optional[int],
 ) -> List[KubernetesVersionDict]:
 
@@ -944,7 +946,7 @@ async def get_versions_for_replicasets(
 async def get_replicaset_status(
     replicaset: V1ReplicaSet,
     client: kubernetes_tools.KubeClient,
-    pod_status_tasks: Sequence["asyncio.Future[Dict[str, Any]]"],
+    pod_status_tasks: Optional[Sequence[PodStatusTask]],
     container_port: Optional[int],
 ) -> KubernetesVersionDict:
     return {
@@ -966,7 +968,7 @@ async def get_replicaset_status(
 
 async def get_pod_status(
     pod: V1Pod,
-    backends_task: "asyncio.Future[Dict[str, Any]]",
+    backends_task: Optional[asyncio.Future[Set[str]]],
     client: Any,
     num_tail_lines: int,
 ) -> Dict[str, Any]:
@@ -1152,17 +1154,18 @@ async def get_pod_containers(
     return containers
 
 
+PodStatusTasksByReadiness = DefaultDict[bool, List[PodStatusTask]]
+
+
 async def get_pod_status_tasks_by_sha_and_readiness(
-    pods_task: "asyncio.Future[V1Pod]",
-    backends_task: "asyncio.Future[Dict[str, Any]]",
+    pods_task: asyncio.Future[Sequence[V1Pod]],
+    backends_task: Optional[asyncio.Future[Set[str]]],
     client: kubernetes_tools.KubeClient,
     verbose: int,
-) -> DefaultDict[
-    Tuple[str, str], DefaultDict[bool, List["asyncio.Future[Dict[str, Any]]"]]
-]:
+) -> DefaultDict[Tuple[str, str], PodStatusTasksByReadiness]:
     num_tail_lines = calculate_tail_lines(verbose)
     tasks_by_sha_and_readiness: DefaultDict[
-        Tuple[str, str], DefaultDict[bool, List["asyncio.Future[Dict[str, Any]]"]]
+        Tuple[str, str], PodStatusTasksByReadiness
     ] = defaultdict(lambda: defaultdict(list))
     for pod in await pods_task:
         git_sha = pod.metadata.labels["paasta.yelp.com/git_sha"]
@@ -1183,7 +1186,9 @@ async def get_versions_for_controller_revisions(
     service: str,
     instance: str,
     namespaces: Iterable[str],
-    pod_status_by_sha_and_readiness_task: "asyncio.Future[Mapping[Tuple[str, str], Mapping[bool, Sequence[asyncio.Future[Mapping[str, Any]]]]]]",
+    pod_status_by_sha_and_readiness_task: Awaitable[
+        Mapping[Tuple[str, str], PodStatusTasksByReadiness]
+    ],
     container_port: Optional[int] = None,
 ) -> List[KubernetesVersionDict]:
     controller_revision_list: List[V1ControllerRevision] = []
@@ -1226,9 +1231,7 @@ async def get_versions_for_controller_revisions(
 async def get_version_for_controller_revision(
     cr: V1ControllerRevision,
     client: Any,
-    pod_status_tasks_by_readiness: Mapping[
-        bool, Sequence["asyncio.Future[Mapping[str, Any]]"]
-    ],
+    pod_status_tasks_by_readiness: PodStatusTasksByReadiness,
     container_port: Optional[int] = None,
 ) -> KubernetesVersionDict:
     all_pod_status_tasks = [
