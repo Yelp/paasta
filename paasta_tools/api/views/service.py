@@ -89,9 +89,6 @@ def get_deployment_info(request):
 )
 def trigger_deployment(request) -> Response:
     """Mark image for deployment in deploy group"""
-    # TODO: remove once proper auth in place
-    raise ApiFailure("API not yet available", 403)
-
     service = request.swagger_data["service"]
     deploy_group = request.swagger_data["deploy_group"]
     git_sha = request.swagger_data["json_body"]["git_sha"]
@@ -120,9 +117,6 @@ def trigger_deployment(request) -> Response:
 )
 def rollback_deployment(request) -> Response:
     """Rollback service image in deploy group"""
-    # TODO: remove once proper auth in place
-    raise ApiFailure("API not yet available", 403)
-
     service = request.swagger_data["service"]
     deploy_group = request.swagger_data["deploy_group"]
     deploy_version = DeploymentVersion(

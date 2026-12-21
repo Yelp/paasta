@@ -680,7 +680,6 @@ def test_instance_set_state(
     )
 
 
-@pytest.mark.xfail
 @mock.patch("paasta_tools.api.views.instance.settings", autospec=True)
 @mock.patch("paasta_tools.api.views.instance.format_timestamp", autospec=True)
 @mock.patch(
