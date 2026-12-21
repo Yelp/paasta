@@ -196,8 +196,8 @@ async def test_resource_autoscaling_status(resource, quantity, utilization):
             "name": resource,
             "current_value": quantity,
             "target_value": "80",
-            "current_utilization": utilization,
-            "target_utilization": 80,
+            "current_utilization_percent": utilization,
+            "target_utilization_percent": 80,
         }
     ]
 

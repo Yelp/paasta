@@ -1519,10 +1519,10 @@ def get_autoscaling_table(
     na = PaastaColors.red("N/A")
     for metric in metrics:
         name: str = metric["name"]
-        target_percent: Optional[int] = metric.get("target_utilization")
+        target_percent: Optional[int] = metric.get("target_utilization_percent")
         if target_percent is not None:
             name = f"% of {name} request"
-            current_percent: Optional[int] = metric.get("current_utilization")
+            current_percent: Optional[int] = metric.get("current_utilization_percent")
             current = f"{current_percent}%" if current_percent is not None else na
             target = f"{target_percent}%"
         else:

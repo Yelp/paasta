@@ -84,7 +84,11 @@ def test_parse_target_resource_metric(parser):
         ),
     )
     status = parser.parse_target(metric_spec)
-    assert status == {"name": "cpu", "target_value": "50", "target_utilization": 50}
+    assert status == {
+        "name": "cpu",
+        "target_value": "50",
+        "target_utilization_percent": 50,
+    }
 
 
 def test_average_value_target_has_no_utilization(parser):
@@ -174,7 +178,11 @@ def test_parse_current_resource_metric(parser):
         ),
     )
     status = parser.parse_current(metric_status)
-    assert status == {"name": "cpu", "current_value": "40", "current_utilization": 40}
+    assert status == {
+        "name": "cpu",
+        "current_value": "40",
+        "current_utilization_percent": 40,
+    }
 
 
 def test_parse_current_object_metric(parser):

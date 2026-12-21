@@ -11,8 +11,8 @@ class HPAMetricsDict(TypedDict, total=False):
     name: str
     target_value: str
     current_value: str
-    target_utilization: int
-    current_utilization: int
+    target_utilization_percent: int
+    current_utilization_percent: int
 
 
 class HPAMetricsParser:
@@ -87,7 +87,7 @@ class HPAMetricsParser:
         status["name"] = metric_spec.name
         status["target_value"] = target.average_value or target.average_utilization
         if target.type == "Utilization" and target.average_utilization is not None:
-            status["target_utilization"] = target.average_utilization
+            status["target_utilization_percent"] = target.average_utilization
 
     def parse_resource_metric_current(
         self, metric_spec: V2ResourceMetricStatus, status: HPAMetricsDict
@@ -96,7 +96,7 @@ class HPAMetricsParser:
         status["name"] = metric_spec.name
         status["current_value"] = current.average_value or current.average_utilization
         if current.average_utilization is not None:
-            status["current_utilization"] = current.average_utilization
+            status["current_utilization_percent"] = current.average_utilization
 
     def parse_object_metric(
         self, metric_spec: V2ObjectMetricStatus, status: HPAMetricsDict
