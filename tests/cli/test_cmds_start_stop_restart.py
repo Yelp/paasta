@@ -862,3 +862,102 @@ def test_paasta_restart_replica_api_error(
     result = start_stop_restart.paasta_restart_replica(args)
 
     assert result == 1
+
+
+@mock.patch(
+    "paasta_tools.cli.cmds.start_stop_restart.load_system_paasta_config", autospec=True
+)
+@mock.patch(
+    "paasta_tools.cli.cmds.start_stop_restart.get_paasta_oapi_client", autospec=True
+)
+@mock.patch(
+    "paasta_tools.cli.cmds.start_stop_restart.can_user_deploy_service", autospec=True
+)
+@mock.patch("paasta_tools.cli.cmds.start_stop_restart.get_deploy_info", autospec=True)
+@mock.patch(
+    "paasta_tools.cli.cmds.start_stop_restart.apply_args_filters", autospec=True
+)
+@mock.patch(
+    "paasta_tools.cli.cmds.start_stop_restart.issue_state_change_for_service_shim",
+    autospec=True,
+)
+@mock.patch(
+    "paasta_tools.cli.cmds.start_stop_restart.get_latest_deployment_tag", autospec=True
+)
+@mock.patch("paasta_tools.cli.cmds.start_stop_restart.get_remote_refs", autospec=True)
+@mock.patch(
+    "paasta_tools.cli.cmds.start_stop_restart.get_instance_config", autospec=True
+)
+def test_paasta_restart_wait(
+    mock_get_instance_config,
+    mock_get_remote_refs,
+    mock_get_latest_deployment_tag,
+    mock_issue_state_change_for_service,
+    mock_apply_args_filters,
+    mock_get_deploy_info,
+    mock_can_user_deploy_service,
+    mock_get_paasta_oapi_client,
+    mock_load_system_paasta_config,
+):
+    args, _ = parse_args(
+        [
+            "restart",
+            "-s",
+            "fake_service",
+            "-i",
+            "main",
+            "-c",
+            "cluster1",
+            "--wait",
+            "--polling-interval",
+            "0",
+        ]
+    )
+    mock_instance_config = mock.Mock(
+        spec=KubernetesDeploymentConfig, service="fake_service", instance="main"
+    )
+    mock_instance_config.get_bounce_margin_factor.return_value = 1.0
+    mock_get_instance_config.return_value = mock_instance_config
+    mock_get_remote_refs.return_value = ["fake_tag"]
+    mock_get_latest_deployment_tag.return_value = ("fake_tag", None, None)
+    mock_apply_args_filters.return_value = {
+        "cluster1": {"fake_service": {"main": None}}
+    }
+    mock_get_deploy_info.return_value = {}
+    mock_can_user_deploy_service.return_value = True
+    mock_load_system_paasta_config.return_value.get_mark_for_deployment_max_polling_threads.return_value = (
+        1
+    )
+    old_status = mock.Mock(
+        desired_state="start",
+        active_versions=[("abc123", None, "oldconfig")],
+        running_instance_count=3,
+        expected_instance_count=3,
+        deploy_status="Running",
+    )
+    bouncing_status = mock.Mock(
+        desired_state="start",
+        active_versions=[("abc123", None, "oldconfig"), ("abc123", None, "newconfig")],
+        running_instance_count=3,
+        expected_instance_count=3,
+        deploy_status="Running",
+    )
+    new_status = mock.Mock(
+        desired_state="start",
+        active_versions=[("abc123", None, "newconfig")],
+        running_instance_count=3,
+        expected_instance_count=3,
+        deploy_status="Running",
+    )
+    mock_get_paasta_oapi_client.return_value.service.bounce_status_instance.side_effect = [
+        old_status,
+        bouncing_status,
+        new_status,
+    ]
+
+    assert args.command(args) == 0
+    assert mock_issue_state_change_for_service.call_count == 1
+    assert (
+        mock_get_paasta_oapi_client.return_value.service.bounce_status_instance.call_count
+        == 3
+    )
