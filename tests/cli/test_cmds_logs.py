@@ -391,13 +391,23 @@ def test_extract_utc_timestamp_from_log_line_when_invalid_date_format():
     assert not logs.extract_utc_timestamp_from_log_line(line)
 
 
-def test_prettify_timestamp():
-    timestamp = "2015-03-12T21:20:04.602002"
-    actual = logs.prettify_timestamp(timestamp)
-    # kwa and I tried to get python to recognize a hardcoded timezone
-    # in TZ, even using tzset(), but it ignored us. So we're punting.
-    assert "2015-03-12 " in actual
-    assert ":20:04" in actual
+@pytest.mark.parametrize(
+    "timestamp,expected",
+    [
+        ("2025-05-16T12:00:06.851Z", "2025-05-16 05:00:06"),
+        ("2025-05-16T05:00:06.851-07:00", "2025-05-16 05:00:06"),
+        ("2025-05-16T12:00:06.851", "2025-05-16 05:00:06"),
+        ("2025-12-21T04:30:00-08:00", "2025-12-21 04:30:00"),
+        ("2025-12-21T01:00:00+01:00", "2025-12-20 16:00:00"),
+    ],
+)
+def test_prettify_timestamp(timestamp, expected):
+    with mock.patch(
+        "paasta_tools.cli.cmds.logs.tz.tzlocal",
+        autospec=True,
+        return_value=pytz.timezone("America/Los_Angeles"),
+    ):
+        assert logs.prettify_timestamp(timestamp) == expected
 
 
 def test_prettify_component_valid():
