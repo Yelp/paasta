@@ -15,6 +15,7 @@ from unittest import mock
 
 import pytest
 
+from paasta_tools.cli.cli import parse_args
 from paasta_tools.cli.cmds.autoscale import paasta_autoscale
 from paasta_tools.eks_tools import EksDeploymentConfig
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
@@ -32,11 +33,23 @@ from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
         KubernetesDeploymentConfig,
     ),
 )
+@pytest.mark.parametrize(
+    "options,should_warn",
+    [
+        (["--set", "14"], True),
+        ([], False),
+        (["--set-min", "2", "--for", "1h"], False),
+        (["--set-max", "8", "--for", "1h"], False),
+    ],
+)
 def test_paasta_autoscale(
     mock__log_audit,
     mock_get_paasta_oapi_client,
     mock_figure_out_service_name,
     instance_type_class,
+    options,
+    should_warn,
+    capsys,
 ):
     service = "fake_service"
     instance = "fake_instance"
@@ -46,18 +59,15 @@ def test_paasta_autoscale(
     mock_api = mock.Mock()
     mock_get_paasta_oapi_client.return_value = mock.Mock(autoscaler=mock_api)
 
-    args = mock.MagicMock()
-    args.service = service
-    args.clusters = cluster
-    args.instances = instance
-    args.set = 14
-    # this is kinda silly, but Mocks are truthy by default - without this, the underlying code thinks that both --set and --set-min are both set
-    args.set_min = None
-    args.set_max = None
-    args.duration = None
+    args, _ = parse_args(
+        ["autoscale", "-s", service, "-i", instance, "-c", cluster, *options]
+    )
 
-    mock_api.update_autoscaler_count.return_value = (
-        mock.Mock(desired_instances=14),
+    count = mock.Mock(desired_instances=14)
+    mock_api.get_autoscaler_count.return_value = (count, 200, None)
+    mock_api.update_autoscaler_count.return_value = (count, 202, None)
+    mock_api.set_autoscaling_override.return_value = (
+        mock.Mock(expire_after=1800000000),
         200,
         None,
     )
@@ -68,8 +78,16 @@ def test_paasta_autoscale(
         return_value=iter([mock.Mock(__class__=instance_type_class)]),
         autospec=True,
     ):
-        paasta_autoscale(args)
-    assert mock_api.update_autoscaler_count.call_count == 1
+        assert paasta_autoscale(args) == 0
+    captured = capsys.readouterr()
+    if should_warn:
+        mock_api.update_autoscaler_count.assert_called_once()
+        assert captured.out == "Desired instances: 14\n"
+        assert "The HPA may override" in captured.err
+        assert "--set-min or --set-max with --for" in captured.err
+    else:
+        mock_api.update_autoscaler_count.assert_not_called()
+        assert "The HPA may override" not in captured.err
 
 
 @mock.patch("paasta_tools.cli.cmds.autoscale.figure_out_service_name", autospec=True)
