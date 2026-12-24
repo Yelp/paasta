@@ -155,3 +155,6 @@ listed below:
   you deploy a new version of your service. That means that if you run ``paasta
   stop`` and push a version of the docker image serving your service, then
   PaaSTA will reset the effect of ``paasta stop``.
+
+* ``paasta restart`` - restarts the service instance by bouncing it, replacing
+  all running instances with new ones.
