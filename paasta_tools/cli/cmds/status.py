@@ -76,6 +76,7 @@ from paasta_tools.monitoring_tools import list_teams
 from paasta_tools.paasta_service_config_loader import PaastaServiceConfigLoader
 from paasta_tools.paastaapi.model.flink_checkpoint_status import FlinkCheckpointStatus
 from paasta_tools.paastaapi.model.flink_job_details import FlinkJobDetails
+from paasta_tools.paastaapi.models import InstanceStatusKubernetesAutoscalingStatus
 from paasta_tools.paastaapi.models import InstanceStatusKubernetesV2
 from paasta_tools.paastaapi.models import KubernetesContainerV2
 from paasta_tools.paastaapi.models import KubernetesPodV2
@@ -1048,8 +1049,8 @@ def print_kubernetes_status_v2(
         ]
     )
 
-    if verbose > 1:
-        output.extend(get_autoscaling_table(status.autoscaling_status, verbose))
+    if verbose > 1 and status.autoscaling_status:
+        output.extend(get_autoscaling_table(status.autoscaling_status))
 
     if status.error_message:
         output.append("    " + PaastaColors.red(status.error_message))
@@ -1496,37 +1497,36 @@ def create_replica_table(
 
 
 def get_autoscaling_table(
-    autoscaling_status: Dict[str, Any], verbose: int = 0
+    autoscaling_status: InstanceStatusKubernetesAutoscalingStatus,
 ) -> List[str]:
-    table = []
-    if autoscaling_status and verbose > 1:
-        table.append("    Autoscaling status:")
-        table.append(f"       min_instances: {autoscaling_status['min_instances']}")
-        table.append(f"       max_instances: {autoscaling_status['max_instances']}")
-        table.append(
-            f"       Desired instances: {autoscaling_status['desired_replicas']}"
-        )
-        table.append(f"       Last scale time: {autoscaling_status['last_scale_time']}")
-        NA = PaastaColors.red("N/A")
-        if len(autoscaling_status["metrics"]) > 0:
-            table.append("       Metrics:")
+    table = [
+        "    Autoscaling status:",
+        f"       min_instances: {autoscaling_status['min_instances']}",
+        f"       max_instances: {autoscaling_status['max_instances']}",
+        f"       Desired instances: {autoscaling_status['desired_replicas']}",
+        f"       Last scale time: {autoscaling_status['last_scale_time']}",
+    ]
+    metrics = autoscaling_status.get("metrics")
+    if not metrics:
+        return table
 
-        metrics_table: List[List[str]] = [["Metric", "Current", "Target"]]
-        for metric in autoscaling_status["metrics"]:
-            current_metric = (
-                NA
-                if getattr(metric, "current_value") is None
-                else getattr(metric, "current_value")
-            )
-            target_metric = (
-                NA
-                if getattr(metric, "target_value") is None
-                else getattr(metric, "target_value")
-            )
-            metrics_table.append([metric["name"], current_metric, target_metric])
-        table.extend(["         " + s for s in format_table(metrics_table)])
-
-    return format_table(table)
+    table.append("       Metrics:")
+    rows = [["Metric", "Current", "Target"]]
+    na = PaastaColors.red("N/A")
+    for metric in metrics:
+        name: str = metric["name"]
+        target_percent: Optional[int] = metric.get("target_utilization_percent")
+        if target_percent is not None:
+            name = f"% of {name} request"
+            current_percent: Optional[int] = metric.get("current_utilization_percent")
+            current = f"{current_percent}%" if current_percent is not None else na
+            target = f"{target_percent}%"
+        else:
+            current = metric.get("current_value") or na
+            target = metric.get("target_value") or na
+        rows.append([name, current, target])
+    table.extend("         " + line for line in format_table(rows))
+    return table
 
 
 def print_kubernetes_status(
@@ -1590,36 +1590,8 @@ def print_kubernetes_status(
         )
         output.extend([f"        {line}" for line in replicasets_table])
 
-    autoscaling_status = kubernetes_status.autoscaling_status
-    if autoscaling_status and verbose > 0:
-        output.append("    Autoscaling status:")
-        output.append(f"       min_instances: {autoscaling_status['min_instances']}")
-        output.append(f"       max_instances: {autoscaling_status['max_instances']}")
-        output.append(
-            f"       Desired instances: {autoscaling_status['desired_replicas']}"
-        )
-        output.append(
-            f"       Last scale time: {autoscaling_status['last_scale_time']}"
-        )
-        output.append("       Dashboard: y/was-it-the-autoscaler")
-        NA = PaastaColors.red("N/A")
-        if len(autoscaling_status["metrics"]) > 0:
-            output.append("       Metrics:")
-
-        metrics_table: List[List[str]] = [["Metric", "Current", "Target"]]
-        for metric in autoscaling_status["metrics"]:
-            current_metric = (
-                NA
-                if getattr(metric, "current_value") is None
-                else getattr(metric, "current_value")
-            )
-            target_metric = (
-                NA
-                if getattr(metric, "target_value") is None
-                else getattr(metric, "target_value")
-            )
-            metrics_table.append([metric["name"], current_metric, target_metric])
-        output.extend(["         " + s for s in format_table(metrics_table)])
+    if verbose > 0 and kubernetes_status.autoscaling_status:
+        output.extend(get_autoscaling_table(kubernetes_status.autoscaling_status))
 
     if kubernetes_status.smartstack is not None:
         smartstack_status_human = get_smartstack_status_human(

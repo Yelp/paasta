@@ -225,27 +225,16 @@ async def autoscaling_status(
             last_scale_time="unknown (could not find HPA object)",
         )
 
-    # Parse metrics sources, based on
-    # https://github.com/kubernetes-client/python/blob/master/kubernetes/docs/V2beta2ExternalMetricSource.md#v2beta2externalmetricsource
-    parser = HPAMetricsParser(hpa)
+    parser = HPAMetricsParser()
+    metrics_by_name: Dict[str, HPAMetricsDict] = {}
+    for spec in hpa.spec.metrics or []:
+        target = parser.parse_target(spec)
+        metrics_by_name[target["name"]] = target
 
-    # https://github.com/python/mypy/issues/7217
-    metrics_by_name: DefaultDict[str, HPAMetricsDict] = defaultdict(
-        lambda: HPAMetricsDict()
-    )
-
-    if hpa.spec.metrics is not None:
-        for metric_spec in hpa.spec.metrics:
-            parsed = parser.parse_target(metric_spec)
-            metrics_by_name[parsed["name"]].update(parsed)
-
-    if hpa.status.current_metrics is not None:
-        for metric_spec in hpa.status.current_metrics:
-            parsed = parser.parse_current(metric_spec)
-            if parsed is not None:
-                metrics_by_name[parsed["name"]].update(parsed)
-
-    metric_stats = list(metrics_by_name.values())
+    for metric in hpa.status.current_metrics or []:
+        current = parser.parse_current(metric)
+        if current is not None:
+            metrics_by_name.setdefault(current["name"], {}).update(current)
 
     last_scale_time = (
         hpa.status.last_scale_time.replace(tzinfo=pytz.UTC).isoformat()
@@ -256,7 +245,7 @@ async def autoscaling_status(
     return KubernetesAutoscalingStatusDict(
         min_instances=hpa.spec.min_replicas,
         max_instances=hpa.spec.max_replicas,
-        metrics=metric_stats,
+        metrics=list(metrics_by_name.values()),
         desired_replicas=hpa.status.desired_replicas,
         last_scale_time=last_scale_time,
     )

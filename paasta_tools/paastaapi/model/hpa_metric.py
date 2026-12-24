@@ -76,8 +76,10 @@ class HPAMetric(ModelNormal):
                 and the value is attribute type.
         """
         return {
+            'current_utilization_percent': (int,),  # noqa: E501
             'current_value': (str,),  # noqa: E501
             'name': (str,),  # noqa: E501
+            'target_utilization_percent': (int,),  # noqa: E501
             'target_value': (str,),  # noqa: E501
         }
 
@@ -87,8 +89,10 @@ class HPAMetric(ModelNormal):
 
 
     attribute_map = {
+        'current_utilization_percent': 'current_utilization_percent',  # noqa: E501
         'current_value': 'current_value',  # noqa: E501
         'name': 'name',  # noqa: E501
+        'target_utilization_percent': 'target_utilization_percent',  # noqa: E501
         'target_value': 'target_value',  # noqa: E501
     }
 
@@ -138,8 +142,10 @@ class HPAMetric(ModelNormal):
                                 Animal class but this time we won't travel
                                 through its discriminator because we passed in
                                 _visited_composed_classes = (Animal,)
+            current_utilization_percent (int): Current utilization as a percentage of the resource request. [optional]  # noqa: E501
             current_value (str): setpoint/target_value as specified in yelpsoa_configs. [optional]  # noqa: E501
             name (str): name of the metric. [optional]  # noqa: E501
+            target_utilization_percent (int): Target percentage of the resource request for utilization-based scaling. [optional]  # noqa: E501
             target_value (str): setpoint/target_value as specified in yelpsoa_configs. [optional]  # noqa: E501
         """
 

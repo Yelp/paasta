@@ -355,12 +355,18 @@ components:
       type: object
     HPAMetric:
       properties:
+        current_utilization_percent:
+          description: Current utilization as a percentage of the resource request
+          type: integer
         current_value:
           description: setpoint/target_value as specified in yelpsoa_configs
           type: string
         name:
           description: name of the metric
           type: string
+        target_utilization_percent:
+          description: Target percentage of the resource request for utilization-based scaling
+          type: integer
         target_value:
           description: setpoint/target_value as specified in yelpsoa_configs
           type: string

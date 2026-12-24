@@ -1755,6 +1755,56 @@ def mock_kubernetes_status_v2():
     )
 
 
+@pytest.mark.parametrize(
+    "name,current,target,utilization,expected",
+    [
+        (
+            "cpu",
+            "200m",
+            "80",
+            dict(current_utilization_percent=40, target_utilization_percent=80),
+            "% of cpu request 40% 80%",
+        ),
+        (
+            "memory",
+            "512Mi",
+            "75",
+            dict(current_utilization_percent=50, target_utilization_percent=75),
+            "% of memory request 50% 75%",
+        ),
+        (
+            "cpu",
+            "0",
+            "80",
+            dict(current_utilization_percent=0, target_utilization_percent=80),
+            "% of cpu request 0% 80%",
+        ),
+        (
+            "cpu",
+            "200m",
+            "80",
+            dict(target_utilization_percent=80),
+            "% of cpu request N/A 80%",
+        ),
+        ("cpu", "200m", "400m", dict(current_utilization_percent=40), "cpu 200m 400m"),
+        ("cpu", "200m", "80", {}, "cpu 200m 80"),
+    ],
+)
+def test_autoscaling_table(name, current, target, utilization, expected):
+    metric = paastamodels.HPAMetric(
+        name=name, current_value=current, target_value=target, **utilization
+    )
+    autoscaling = paastamodels.InstanceStatusKubernetesAutoscalingStatus(
+        min_instances=1,
+        max_instances=10,
+        desired_replicas=2,
+        last_scale_time="N/A",
+        metrics=[metric],
+    )
+    table = status.get_autoscaling_table(autoscaling)
+    assert " ".join(remove_ansi_escape_sequences(table[-1]).split()) == expected
+
+
 class TestPrintKubernetesStatusV2:
     @mock.patch("paasta_tools.cli.cmds.status.get_sl2_dashboard", autospec=True)
     def test_error(self, mock_get_sl2_dashboard, mock_kubernetes_status_v2):

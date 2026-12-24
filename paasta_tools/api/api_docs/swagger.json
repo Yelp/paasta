@@ -2075,6 +2075,14 @@
                 "current_value": {
                     "type": "string",
                     "description": "setpoint/target_value as specified in yelpsoa_configs"
+                },
+                "target_utilization_percent": {
+                    "type": "integer",
+                    "description": "Target percentage of the resource request for utilization-based scaling"
+                },
+                "current_utilization_percent": {
+                    "type": "integer",
+                    "description": "Current utilization as a percentage of the resource request"
                 }
             }
         },
