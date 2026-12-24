@@ -93,7 +93,6 @@ from paasta_tools.utils import DEFAULT_SOA_DIR
 from paasta_tools.utils import LOG_COMPONENTS
 from paasta_tools.utils import PaastaColors
 from paasta_tools.utils import datetime_convert_timezone
-from paasta_tools.utils import datetime_from_utc_to_local
 from paasta_tools.utils import get_log_name_for_service
 from paasta_tools.utils import list_clusters
 from paasta_tools.utils import list_services
@@ -413,13 +412,12 @@ def print_log(
         )
 
 
-def prettify_timestamp(timestamp: datetime.datetime) -> str:
-    """Returns more human-friendly form of 'timestamp' without microseconds and
-    in local time.
-    """
+def prettify_timestamp(timestamp: str) -> str:
+    """Display an ISO timestamp in local time, assuming UTC if no offset is given."""
     dt = isodate.parse_datetime(timestamp)
-    pretty_timestamp = datetime_from_utc_to_local(dt)
-    return pretty_timestamp.strftime("%Y-%m-%d %H:%M:%S")
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=tz.tzutc())
+    return dt.astimezone(tz.tzlocal()).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def prettify_component(component: str) -> str:
