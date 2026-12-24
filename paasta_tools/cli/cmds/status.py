@@ -1498,8 +1498,6 @@ def create_replica_table(
 
 def get_autoscaling_table(
     autoscaling_status: InstanceStatusKubernetesAutoscalingStatus,
-    *,
-    show_dashboard: bool = False,
 ) -> List[str]:
     table = [
         "    Autoscaling status:",
@@ -1508,8 +1506,6 @@ def get_autoscaling_table(
         f"       Desired instances: {autoscaling_status['desired_replicas']}",
         f"       Last scale time: {autoscaling_status['last_scale_time']}",
     ]
-    if show_dashboard:
-        table.append("       Dashboard: y/was-it-the-autoscaler")
     metrics = autoscaling_status.get("metrics")
     if not metrics:
         return table
@@ -1595,11 +1591,7 @@ def print_kubernetes_status(
         output.extend([f"        {line}" for line in replicasets_table])
 
     if verbose > 0 and kubernetes_status.autoscaling_status:
-        output.extend(
-            get_autoscaling_table(
-                kubernetes_status.autoscaling_status, show_dashboard=True
-            )
-        )
+        output.extend(get_autoscaling_table(kubernetes_status.autoscaling_status))
 
     if kubernetes_status.smartstack is not None:
         smartstack_status_human = get_smartstack_status_human(
