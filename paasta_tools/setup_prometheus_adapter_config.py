@@ -20,9 +20,12 @@ import sys
 from pathlib import Path
 from typing import Dict
 from typing import List
+from typing import Mapping
+from typing import NotRequired
 from typing import Optional
 from typing import Set
 from typing import Tuple
+from typing import TypedDict
 from typing import cast
 
 import ruamel.yaml as yaml
@@ -30,7 +33,6 @@ from kubernetes.client import V1ConfigMap
 from kubernetes.client import V1DeleteOptions
 from kubernetes.client import V1ObjectMeta
 from kubernetes.client.rest import ApiException
-from mypy_extensions import TypedDict
 
 from paasta_tools.autoscaling.utils import MetricsProviderDict
 from paasta_tools.eks_tools import EksDeploymentConfig
@@ -74,6 +76,9 @@ PROMETHEUS_ADAPTER_CONFIGMAP_NAMESPACE = "custom-metrics"
 PROMETHEUS_ADAPTER_POD_NAMESPACE = "custom-metrics"
 PROMETHEUS_ADAPTER_CONFIGMAP_NAME = "adapter-config"
 PROMETHEUS_ADAPTER_CONFIGMAP_FILENAME = "config.yaml"
+PROMETHEUS_ADAPTER_EXTRA_RULES_LABEL_SELECTOR = (
+    "paasta.yelp.com/prometheus-adapter-extra-rules=true"
+)
 PROMETHEUS_ADAPTER_POD_NAME_PREFIX = "custom-metrics-apiserver"
 PROMETHEUS_ADAPTER_POD_PHASES_TO_REMOVE = (
     "Running",
@@ -88,6 +93,11 @@ K8S_INSTANCE_TYPE_CLASSES = (
     KubernetesDeploymentConfig,
     EksDeploymentConfig,
 )
+
+
+class PrometheusAdapterResourceOverride(TypedDict):
+    resource: str
+    group: NotRequired[str]
 
 
 class PrometheusAdapterResourceConfig(TypedDict, total=False):
@@ -113,7 +123,17 @@ class PrometheusAdapterResourceConfig(TypedDict, total=False):
     #         "resource": "$SOME_K8S_RESOURCE",
     #     }
     # }
-    overrides: Dict[str, Dict[str, str]]
+    overrides: Dict[str, PrometheusAdapterResourceOverride]
+
+
+# Functional TypedDict syntax is required because "as" is a Python keyword.
+PrometheusAdapterRuleName = TypedDict(
+    "PrometheusAdapterRuleName",
+    {
+        "as": str,
+        "matches": NotRequired[str],
+    },
+)
 
 
 class PrometheusAdapterRule(TypedDict):
@@ -127,11 +147,28 @@ class PrometheusAdapterRule(TypedDict):
     # used for discovering what resources should be scaled
     seriesQuery: str
     # configuration for how to expose this rule to the HPA
-    name: Dict[str, str]
+    name: PrometheusAdapterRuleName
     # used to associate metrics with k8s resources
     resources: PrometheusAdapterResourceConfig
     # the actual query we want to send to Prometheus to use for scaling
     metricsQuery: str
+
+
+PROMETHEUS_ADAPTER_RULE_KEYS = (
+    PrometheusAdapterRule.__required_keys__ | PrometheusAdapterRule.__optional_keys__
+)
+PROMETHEUS_ADAPTER_RULE_NAME_KEYS = (
+    PrometheusAdapterRuleName.__required_keys__
+    | PrometheusAdapterRuleName.__optional_keys__
+)
+PROMETHEUS_ADAPTER_RESOURCE_CONFIG_KEYS = (
+    PrometheusAdapterResourceConfig.__required_keys__
+    | PrometheusAdapterResourceConfig.__optional_keys__
+)
+PROMETHEUS_ADAPTER_RESOURCE_OVERRIDE_KEYS = (
+    PrometheusAdapterResourceOverride.__required_keys__
+    | PrometheusAdapterResourceOverride.__optional_keys__
+)
 
 
 class PrometheusAdapterConfig(TypedDict):
@@ -942,6 +979,233 @@ def create_prometheus_adapter_config(
     }
 
 
+def parse_resources_config(
+    resources: Mapping[object, object],
+) -> PrometheusAdapterResourceConfig:
+    if not resources:
+        raise ValueError("'resources' must not be empty")
+
+    unknown_keys = set(resources.keys()) - PROMETHEUS_ADAPTER_RESOURCE_CONFIG_KEYS
+    if unknown_keys:
+        raise ValueError(
+            f"unexpected 'resources' key(s) {sorted(str(k) for k in unknown_keys)!r}"
+        )
+
+    parsed_resources: PrometheusAdapterResourceConfig = {}
+
+    if "template" in resources:
+        template = resources["template"]
+        if not isinstance(template, str) or not template.strip():
+            raise ValueError("'resources.template' must be a non-empty string")
+        parsed_resources["template"] = template
+
+    if "overrides" in resources:
+        overrides = resources["overrides"]
+        if not isinstance(overrides, Mapping) or not overrides:
+            raise ValueError("'resources.overrides' must be a non-empty mapping")
+        parsed_overrides: Dict[str, PrometheusAdapterResourceOverride] = {}
+        for label_name, target in overrides.items():
+            if not isinstance(label_name, str) or not label_name.strip():
+                raise ValueError("'resources.overrides' keys must be non-empty strings")
+            if not isinstance(target, Mapping):
+                raise ValueError(
+                    f"'resources.overrides[{label_name!r}]' must be a mapping"
+                )
+            unknown_override_keys = (
+                set(target.keys()) - PROMETHEUS_ADAPTER_RESOURCE_OVERRIDE_KEYS
+            )
+            if unknown_override_keys:
+                raise ValueError(
+                    f"unexpected key(s) in 'resources.overrides[{label_name!r}]': "
+                    f"{sorted(str(k) for k in unknown_override_keys)!r}"
+                )
+            resource = target.get("resource")
+            if not isinstance(resource, str) or not resource.strip():
+                raise ValueError(
+                    f"'resources.overrides[{label_name!r}].resource' must be a non-empty string"
+                )
+            parsed_target: PrometheusAdapterResourceOverride = {"resource": resource}
+            if "group" in target:
+                group = target["group"]
+                if not isinstance(group, str):
+                    raise ValueError(
+                        f"'resources.overrides[{label_name!r}].group' must be a string"
+                    )
+                parsed_target["group"] = group
+            parsed_overrides[label_name] = parsed_target
+        parsed_resources["overrides"] = parsed_overrides
+
+    return parsed_resources
+
+
+def parse_rule_name(name: Mapping[object, object]) -> PrometheusAdapterRuleName:
+    unknown_keys = set(name.keys()) - PROMETHEUS_ADAPTER_RULE_NAME_KEYS
+    if unknown_keys:
+        raise ValueError(
+            f"unexpected 'name' key(s) {sorted(str(k) for k in unknown_keys)!r}"
+        )
+
+    metric_name = name.get("as")
+    if not isinstance(metric_name, str) or not metric_name.strip():
+        raise ValueError("missing or empty 'name.as'")
+    # Reject regex capture-group templates (e.g. "$1", "${1}") in name.as:
+    # they expand dynamically at runtime, which would bypass our static check
+    # against PaaSTA-managed metric names and cause distinct rules sharing a
+    # template like "${1}" to falsely collide during deduplication.
+    if "$" in metric_name:
+        raise ValueError(
+            "'name.as' must be a static metric name without capture templates"
+        )
+
+    parsed_name: PrometheusAdapterRuleName = {"as": metric_name}
+    if "matches" in name:
+        matches = name["matches"]
+        if not isinstance(matches, str):
+            raise ValueError("'name.matches' must be a string")
+        parsed_name["matches"] = matches
+
+    return parsed_name
+
+
+def parse_extra_rule(raw_rule: Mapping[object, object]) -> PrometheusAdapterRule:
+    unknown_keys = set(raw_rule.keys()) - PROMETHEUS_ADAPTER_RULE_KEYS
+    if unknown_keys:
+        raise ValueError(f"unexpected key(s) {sorted(str(k) for k in unknown_keys)!r}")
+
+    series_query = raw_rule.get("seriesQuery")
+    if not isinstance(series_query, str) or not series_query.strip():
+        raise ValueError("missing or empty 'seriesQuery'")
+
+    metrics_query = raw_rule.get("metricsQuery")
+    if not isinstance(metrics_query, str) or not metrics_query.strip():
+        raise ValueError("missing or empty 'metricsQuery'")
+
+    raw_name = raw_rule.get("name")
+    if not isinstance(raw_name, Mapping):
+        raise ValueError("missing or invalid 'name' mapping")
+
+    raw_resources = raw_rule.get("resources")
+    if not isinstance(raw_resources, Mapping):
+        raise ValueError("missing or invalid 'resources' mapping")
+
+    return {
+        "seriesQuery": series_query,
+        "name": parse_rule_name(raw_name),
+        "resources": parse_resources_config(raw_resources),
+        "metricsQuery": metrics_query,
+    }
+
+
+def get_extra_prometheus_adapter_rules(
+    kube_client: KubeClient,
+) -> List[PrometheusAdapterRule]:
+    """
+    Discover extra prometheus-adapter rules from ConfigMaps in the custom-metrics
+    namespace labeled with `paasta.yelp.com/prometheus-adapter-extra-rules=true`.
+    Malformed ConfigMaps or rules are logged and skipped so they cannot break
+    PaaSTA-managed autoscaling.
+    """
+    configmaps = cast(
+        List[V1ConfigMap],
+        kube_client.core.list_namespaced_config_map(
+            namespace=PROMETHEUS_ADAPTER_CONFIGMAP_NAMESPACE,
+            label_selector=PROMETHEUS_ADAPTER_EXTRA_RULES_LABEL_SELECTOR,
+        ).items,
+    )
+    extra_rules: List[PrometheusAdapterRule] = []
+
+    # Sort ConfigMaps and keys deterministically so the resulting config does not
+    # flap across runs and trigger unnecessary adapter restarts.
+    for cm in sorted(configmaps, key=lambda item: item.metadata.name):
+        cm_name = cm.metadata.name
+        if cm_name == PROMETHEUS_ADAPTER_CONFIGMAP_NAME:
+            log.warning(
+                "Skipping ConfigMap %s: cannot merge %s into itself.",
+                cm_name,
+                PROMETHEUS_ADAPTER_CONFIGMAP_NAME,
+            )
+            continue
+
+        if not cm.data:
+            continue
+
+        for key, raw_content in sorted(cm.data.items()):
+            if not key.endswith(".yaml"):
+                continue
+            source = f"{cm_name}/{key}"
+            try:
+                parsed: object = yaml.safe_load(raw_content)
+            except yaml.YAMLError as exc:
+                log.warning(
+                    "Skipping extra prometheus-adapter rules in %s: invalid YAML (%s).",
+                    source,
+                    exc,
+                )
+                continue
+
+            raw_rules = parsed.get("rules") if isinstance(parsed, Mapping) else None
+            if not isinstance(raw_rules, list):
+                log.warning(
+                    "Skipping extra prometheus-adapter rules in %s: expected mapping with a 'rules' list.",
+                    source,
+                )
+                continue
+
+            for idx, raw_rule in enumerate(raw_rules):
+                try:
+                    if not isinstance(raw_rule, Mapping):
+                        raise ValueError("expected mapping")
+                    extra_rules.append(parse_extra_rule(raw_rule))
+                except ValueError as exc:
+                    log.warning(
+                        "Skipping invalid extra prometheus-adapter rule in %s[%d]: %s.",
+                        source,
+                        idx,
+                        exc,
+                    )
+
+    return extra_rules
+
+
+def merge_extra_prometheus_adapter_rules(
+    config: PrometheusAdapterConfig,
+    extra_rules: List[PrometheusAdapterRule],
+) -> PrometheusAdapterConfig:
+    """
+    Merge extra rules into the PaaSTA-generated adapter config.
+    PaaSTA-generated metric names always take precedence on collision, and
+    duplicate extra metric names are skipped deterministically.
+    """
+    if not extra_rules:
+        return config
+
+    paasta_metric_names = {rule["name"]["as"] for rule in config["rules"]}
+    seen_extra_names: Set[str] = set()
+    merged_rules: List[PrometheusAdapterRule] = list(config["rules"])
+
+    for rule in extra_rules:
+        metric_name = rule["name"]["as"]
+        if metric_name in paasta_metric_names:
+            log.warning(
+                "Skipping extra prometheus-adapter rule %r: collides with PaaSTA-managed metric.",
+                metric_name,
+            )
+            continue
+        if metric_name in seen_extra_names:
+            log.warning(
+                "Skipping duplicate extra prometheus-adapter rule %r.",
+                metric_name,
+            )
+            continue
+        seen_extra_names.add(metric_name)
+        merged_rules.append(rule)
+
+    log.info("Merged %d extra rule(s) from ConfigMaps.", len(seen_extra_names))
+    return {
+        "rules": sorted(merged_rules, key=lambda rule: rule["name"]["as"]),
+    }
+
+
 def update_prometheus_adapter_configmap(
     kube_client: KubeClient, config: PrometheusAdapterConfig
 ) -> None:
@@ -1049,39 +1313,51 @@ def main() -> int:
         soa_dir=args.soa_dir,
     )
     log.info("Generated adapter config from soaconfigs.")
-    if args.dry_run:
-        log.info(
-            "Generated the following config:\n%s",
-            yaml.dump(
-                config, default_flow_style=False, explicit_start=True, width=sys.maxsize
-            ),
-        )
-        return 0  # everything after this point requires creds/updates state
-    else:
-        log.debug(
-            "Generated the following config:\n%s",
-            yaml.dump(
-                config, default_flow_style=False, explicit_start=True, width=sys.maxsize
-            ),
-        )
-
-    if not config["rules"]:
+    if not args.dry_run and not config["rules"]:
         log.error("Got empty rule configuration - refusing to continue.")
         return 0
 
-    kube_client = KubeClient()
-    if not args.dry_run:
-        ensure_namespace(kube_client, namespace=PROMETHEUS_ADAPTER_CONFIGMAP_NAMESPACE)
+    kube_client: Optional[KubeClient] = None
+    extra_rules: List[PrometheusAdapterRule] = []
+    try:
+        kube_client = KubeClient()
+        if not args.dry_run:
+            ensure_namespace(
+                kube_client, namespace=PROMETHEUS_ADAPTER_CONFIGMAP_NAMESPACE
+            )
+        extra_rules = get_extra_prometheus_adapter_rules(kube_client=kube_client)
+    except Exception as e:
+        if not args.dry_run:
+            raise
+        log.warning(
+            "Could not fetch ConfigMaps in dry-run mode (%s); skipping extra rules.",
+            e,
+        )
+
+    config = merge_extra_prometheus_adapter_rules(
+        config=config,
+        extra_rules=extra_rules,
+    )
+
+    dumped_config = yaml.dump(
+        config, default_flow_style=False, explicit_start=True, width=sys.maxsize
+    )
+    if args.dry_run:
+        log.info("Generated the following config:\n%s", dumped_config)
+        return 0  # everything after this point updates state
+    log.debug("Generated the following config:\n%s", dumped_config)
+
+    assert kube_client is not None
 
     existing_config = get_prometheus_adapter_configmap(kube_client=kube_client)
     if existing_config and existing_config != config:
-        log.info("Existing config differs from soaconfigs - updating.")
+        log.info("Existing config differs from desired config - updating.")
         log.debug("Existing data: %s", existing_config)
         log.debug("Desired data: %s", config)
         update_prometheus_adapter_configmap(kube_client=kube_client, config=config)
         log.info("Updated adapter config.")
     elif existing_config:
-        log.info("Existing config matches soaconfigs - exiting.")
+        log.info("Existing config matches desired config - exiting.")
         return 0
     else:
         log.info("No existing config - creating.")

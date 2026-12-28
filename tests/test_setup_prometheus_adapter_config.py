@@ -1,9 +1,20 @@
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Dict
+from typing import List
 from unittest import mock
 
 import pytest
+import ruamel.yaml as yaml
+from kubernetes.client import V1ConfigMap
+from kubernetes.client import V1ObjectMeta
+from kubernetes.client import V1Pod
+from kubernetes.client import V1PodStatus
+from kubernetes.client.rest import ApiException
+from kubernetes.config import ConfigException
 
 from paasta_tools.autoscaling.utils import MetricsProviderDict
+from paasta_tools.kubernetes_tools import KubeClient
 from paasta_tools.kubernetes_tools import KubernetesDeploymentConfig
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_ACTIVE_REQUESTS
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_CPU
@@ -11,6 +22,19 @@ from paasta_tools.long_running_service_tools import METRICS_PROVIDER_MEMORY
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_PISCINA
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_TEMPORAL
 from paasta_tools.long_running_service_tools import METRICS_PROVIDER_WORKER_LOAD
+from paasta_tools.setup_prometheus_adapter_config import (
+    PROMETHEUS_ADAPTER_CONFIGMAP_FILENAME,
+)
+from paasta_tools.setup_prometheus_adapter_config import (
+    PROMETHEUS_ADAPTER_CONFIGMAP_NAME,
+)
+from paasta_tools.setup_prometheus_adapter_config import (
+    PROMETHEUS_ADAPTER_CONFIGMAP_NAMESPACE,
+)
+from paasta_tools.setup_prometheus_adapter_config import (
+    PROMETHEUS_ADAPTER_EXTRA_RULES_LABEL_SELECTOR,
+)
+from paasta_tools.setup_prometheus_adapter_config import PrometheusAdapterRule
 from paasta_tools.setup_prometheus_adapter_config import _minify_promql
 from paasta_tools.setup_prometheus_adapter_config import (
     create_instance_active_requests_scaling_rule,
@@ -34,6 +58,7 @@ from paasta_tools.setup_prometheus_adapter_config import (
     create_shared_worker_load_scaling_rule,
 )
 from paasta_tools.setup_prometheus_adapter_config import get_rules_for_service_instance
+from paasta_tools.setup_prometheus_adapter_config import main
 
 LABEL_MATCHERS = "<<.LabelMatchers>>"
 
@@ -517,3 +542,249 @@ def test_create_instance_arbitrary_promql_scaling_rule_with_custom_resources():
         "metricsQuery": "foo",
         "seriesQuery": "bar",
     }
+
+
+def make_temporal_history_rule(
+    metric_name: str = "temporal_history_service_rps",
+    metrics_query: str = (
+        'sum(rate(<<.Series>>{<<.LabelMatchers>>,service_name="history",'
+        'paasta_cluster="pnw-prod"}[2m])) by (<<.GroupBy>>)'
+    ),
+) -> PrometheusAdapterRule:
+    return {
+        "seriesQuery": 'temporal_service_requests{service_name="history",paasta_cluster="pnw-prod"}',
+        "name": {"as": metric_name},
+        "resources": {
+            "overrides": {
+                "kube_namespace": {"resource": "namespace"},
+                "kube_pod": {"resource": "pod"},
+            }
+        },
+        "metricsQuery": metrics_query,
+    }
+
+
+def make_configmap(name: str, data: Dict[str, str]) -> V1ConfigMap:
+    return V1ConfigMap(metadata=V1ObjectMeta(name=name), data=data)
+
+
+def make_kube_client(
+    extra_configmaps: List[V1ConfigMap],
+    existing_adapter_config: V1ConfigMap,
+) -> KubeClient:
+    kube_client: KubeClient = mock.create_autospec(KubeClient, instance=True)
+    kube_client.core = mock.MagicMock()
+    kube_client.core.list_namespaced_config_map.return_value = SimpleNamespace(
+        items=extra_configmaps
+    )
+    kube_client.core.read_namespaced_config_map.return_value = existing_adapter_config
+    kube_client.core.list_namespaced_pod.return_value = SimpleNamespace(
+        items=[
+            V1Pod(
+                metadata=V1ObjectMeta(
+                    name="custom-metrics-apiserver-abc123",
+                    namespace=PROMETHEUS_ADAPTER_CONFIGMAP_NAMESPACE,
+                ),
+                status=V1PodStatus(phase="Running"),
+            )
+        ]
+    )
+    return kube_client
+
+
+def test_main_merges_extra_rules_from_configmaps() -> None:
+    paasta_rule = make_temporal_history_rule(
+        metric_name="worker-load-prom-1800",
+        metrics_query="paasta_owned_query",
+    )
+    colliding_extra = make_temporal_history_rule(
+        metric_name="worker-load-prom-1800",
+        metrics_query="hijack_attempt",
+    )
+    first_temporal = make_temporal_history_rule(
+        metric_name="temporal_history_service_rps",
+        metrics_query="first_wins_query",
+    )
+    duplicate_temporal = make_temporal_history_rule(
+        metric_name="temporal_history_service_rps",
+        metrics_query="second_is_skipped",
+    )
+    z_rule = make_temporal_history_rule("z_custom_metric")
+    self_rule = make_temporal_history_rule("should_be_ignored")
+
+    kube_client = make_kube_client(
+        extra_configmaps=[
+            make_configmap(
+                "prometheus-adapter-rules-z",
+                {"rules.yaml": yaml.dump({"rules": [duplicate_temporal, z_rule]})},
+            ),
+            make_configmap(
+                PROMETHEUS_ADAPTER_CONFIGMAP_NAME,
+                {"config.yaml": yaml.dump({"rules": [self_rule]})},
+            ),
+            make_configmap("bad-yaml", {"rules.yaml": "rules: [:::"}),
+            make_configmap("bad-shape", {"rules.yaml": yaml.dump({"rules": "nope"})}),
+            make_configmap(
+                "prometheus-adapter-rules-temporal",
+                {
+                    "README.txt": "not a yaml rule file",
+                    "rules.yaml": yaml.dump(
+                        {
+                            "rules": [
+                                colliding_extra,
+                                first_temporal,
+                                {
+                                    "seriesQuery": "temporal_service_requests",
+                                    "name": {"as": "missing_metrics_query"},
+                                    "resources": {"template": "kube_<<.Resource>>"},
+                                },
+                                {
+                                    "seriesQuery": "temporal_service_requests",
+                                    "name": {"matches": "^(.*)$", "as": "${1}"},
+                                    "resources": {"template": "kube_<<.Resource>>"},
+                                    "metricsQuery": "sum(<<.Series>>)",
+                                },
+                                {
+                                    "seriesQuery": "temporal_service_requests",
+                                    "name": {"as": "empty_resources"},
+                                    "resources": {},
+                                    "metricsQuery": "sum(<<.Series>>)",
+                                },
+                                {
+                                    "seriesQuery": "temporal_service_requests",
+                                    "name": {"as": "unknown_key_rule"},
+                                    "resources": {"template": "kube_<<.Resource>>"},
+                                    "metricsQuery": "sum(<<.Series>>)",
+                                    "unexpectedKey": True,
+                                },
+                            ]
+                        }
+                    ),
+                },
+            ),
+        ],
+        existing_adapter_config=make_configmap(
+            PROMETHEUS_ADAPTER_CONFIGMAP_NAME,
+            {
+                PROMETHEUS_ADAPTER_CONFIGMAP_FILENAME: yaml.dump(
+                    {"rules": [paasta_rule]}
+                )
+            },
+        ),
+    )
+
+    with mock.patch(
+        "paasta_tools.setup_prometheus_adapter_config.parse_args",
+        autospec=True,
+        return_value=SimpleNamespace(
+            cluster="pnw-prod",
+            soa_dir=Path("/fake/soa"),
+            verbose=False,
+            dry_run=False,
+        ),
+    ), mock.patch(
+        "paasta_tools.setup_prometheus_adapter_config.create_prometheus_adapter_config",
+        autospec=True,
+        return_value={"rules": [paasta_rule]},
+    ), mock.patch(
+        "paasta_tools.setup_prometheus_adapter_config.KubeClient",
+        autospec=True,
+        return_value=kube_client,
+    ), mock.patch(
+        "paasta_tools.setup_prometheus_adapter_config.ensure_namespace",
+        autospec=True,
+    ):
+        assert main() == 0
+
+    kube_client.core.list_namespaced_config_map.assert_called_once_with(
+        namespace=PROMETHEUS_ADAPTER_CONFIGMAP_NAMESPACE,
+        label_selector=PROMETHEUS_ADAPTER_EXTRA_RULES_LABEL_SELECTOR,
+    )
+    kube_client.core.replace_namespaced_config_map.assert_called_once()
+    written_body = kube_client.core.replace_namespaced_config_map.call_args.kwargs[
+        "body"
+    ]
+    written_config = yaml.safe_load(
+        written_body.data[PROMETHEUS_ADAPTER_CONFIGMAP_FILENAME]
+    )
+    assert [r["name"]["as"] for r in written_config["rules"]] == [
+        "temporal_history_service_rps",
+        "worker-load-prom-1800",
+        "z_custom_metric",
+    ]
+    by_name = {r["name"]["as"]: r for r in written_config["rules"]}
+    assert by_name["worker-load-prom-1800"]["metricsQuery"] == "paasta_owned_query"
+    assert by_name["temporal_history_service_rps"]["metricsQuery"] == "first_wins_query"
+    kube_client.core.delete_namespaced_pod.assert_called_once()
+
+
+def test_main_refuses_to_overwrite_when_soaconfigs_rules_empty() -> None:
+    with mock.patch(
+        "paasta_tools.setup_prometheus_adapter_config.parse_args",
+        autospec=True,
+        return_value=SimpleNamespace(
+            cluster="pnw-prod",
+            soa_dir=Path("/fake/soa"),
+            verbose=False,
+            dry_run=False,
+        ),
+    ), mock.patch(
+        "paasta_tools.setup_prometheus_adapter_config.create_prometheus_adapter_config",
+        autospec=True,
+        return_value={"rules": []},
+    ), mock.patch(
+        "paasta_tools.setup_prometheus_adapter_config.KubeClient",
+        autospec=True,
+    ) as mock_kube_cls:
+        assert main() == 0
+
+    mock_kube_cls.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "kube_error",
+    [
+        ConfigException("no kubeconfig"),
+        ApiException(status=403, reason="Forbidden"),
+    ],
+)
+def test_main_dry_run_continues_when_unauthorized(kube_error: Exception) -> None:
+    paasta_rule = make_temporal_history_rule(metric_name="worker-load-prom-1800")
+    kube_client: KubeClient = mock.create_autospec(KubeClient, instance=True)
+    kube_client.core = mock.MagicMock()
+    kube_client.core.list_namespaced_config_map.side_effect = kube_error
+
+    kube_patch = (
+        mock.patch(
+            "paasta_tools.setup_prometheus_adapter_config.KubeClient",
+            autospec=True,
+            side_effect=kube_error,
+        )
+        if isinstance(kube_error, ConfigException)
+        else mock.patch(
+            "paasta_tools.setup_prometheus_adapter_config.KubeClient",
+            autospec=True,
+            return_value=kube_client,
+        )
+    )
+
+    with mock.patch(
+        "paasta_tools.setup_prometheus_adapter_config.parse_args",
+        autospec=True,
+        return_value=SimpleNamespace(
+            cluster="pnw-prod",
+            soa_dir=Path("/fake/soa"),
+            verbose=False,
+            dry_run=True,
+        ),
+    ), mock.patch(
+        "paasta_tools.setup_prometheus_adapter_config.create_prometheus_adapter_config",
+        autospec=True,
+        return_value={"rules": [paasta_rule]},
+    ), kube_patch, mock.patch(
+        "paasta_tools.setup_prometheus_adapter_config.ensure_namespace",
+        autospec=True,
+    ) as mock_ensure_ns:
+        assert main() == 0
+
+    mock_ensure_ns.assert_not_called()
