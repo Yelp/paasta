@@ -126,3 +126,9 @@ These are the keys that may exist in system configs:
     ``table_name``.
 
     Example: ``"slack_thread_writer_config": {"table_name": "deploy-slack-threads", "region": "us-west-2"}``
+
+  * ``slack_user_email_domain``: The domain of the email addresses that Slack accounts are registered with, so that
+    ``paasta mark-for-deployment`` can look up a deploy author's Slack account (as ``<username>@<domain>``) for things
+    like checking whether they're in a deploy's Slack channel. Defaults to ``yelp.com``.
+
+    Example: ``"slack_user_email_domain": "example.com"``

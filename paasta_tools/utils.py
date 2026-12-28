@@ -2007,6 +2007,7 @@ class SystemPaastaConfigDict(TypedDict, total=False):
     mark_for_deployment_should_ping_for_unhealthy_pods: bool
     enable_crashloop_auto_rollback: bool
     min_restarts_for_crashloop_rollback: int
+    slack_user_email_domain: str
     crashloop_rollback_percentage_threshold: float
     auto_rollback_on_timeout: bool
     alertmanager_url: str
@@ -2747,6 +2748,10 @@ class SystemPaastaConfig:
 
     def get_enable_crashloop_auto_rollback(self) -> bool:
         return self.config_dict.get("enable_crashloop_auto_rollback", True)
+
+    def get_slack_user_email_domain(self) -> str:
+        """Domain of the emails that Slack accounts are registered with, as <username>@<domain>."""
+        return self.config_dict.get("slack_user_email_domain", "yelp.com")
 
     def get_min_restarts_for_crashloop_rollback(self) -> int:
         return self.config_dict.get("min_restarts_for_crashloop_rollback", 2)

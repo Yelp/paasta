@@ -923,6 +923,10 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         )
 
         system_paasta_config = load_system_paasta_config()
+        # used by sticht to tell whether an author is in the deploy's channel (to tag them) or not (to DM them)
+        self.slack_user_email_domain = (
+            system_paasta_config.get_slack_user_email_domain()
+        )
         # whether crashloop-based auto-rollbacks are configured for this step. This never changes during the deploy:
         # the Slack buttons toggle crashloop_auto_rollback_enabled instead, which "Enable auto rollbacks" resets to this
         self.crashloop_auto_rollback_available: bool = (
@@ -1868,13 +1872,9 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
             self.trigger("mfd_failed")
             return
 
-        authors_to_notify = (
-            "\n" + self.get_authors()
-            if self.deploy_group_is_set_to_notify("notify_after_mark")
-            else ""
-        )
+        # authors were already tagged by alert_authors_about_rollback()
         self.update_slack_thread(
-            f"Rollback started: marked `{self.old_git_sha[:8]}` for {self.deploy_group}.{authors_to_notify}"
+            f"Rollback started: marked `{self.old_git_sha[:8]}` for {self.deploy_group}."
         )
         # we only wait for the deploy group that triggered the rollback to finish rolling back
         self.roll_back_prior_deploy_groups()
@@ -2002,12 +2002,17 @@ class MarkForDeploymentProcess(RollbackSlackDeploymentProcess):
         return "\n".join(lines)
 
     def alert_authors_about_rollback(self) -> None:
+        """Always tag authors in the deploy thread, and also DM those who aren't in its channel (and so won't be
+        notified about the tag) - regardless of the deploy group's notify settings."""
         try:
-            text = self.get_rollback_dm_text()
-            for username in sorted(set(self.authors or [])):
-                self.send_dm(username, text)
+            self.mention_users_and_dm_non_members(
+                usernames=self.authors or [],
+                message=f"rolling back to `{self.old_deployment_version.short_sha_repr()}` - "
+                "you are listed as an author of this deploy.",
+                dm_message=self.get_rollback_dm_text(),
+            )
         except Exception:
-            log.warning(f"Failed to DM authors: {traceback.format_exc()}")
+            log.warning(f"Failed to alert authors: {traceback.format_exc()}")
 
     def on_enter_rolled_back(self) -> None:
         message = f"Finished rolling back to `{self.old_deployment_version.short_sha_repr()}` in {self.deploy_group}."

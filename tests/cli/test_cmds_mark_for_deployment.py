@@ -2942,45 +2942,21 @@ def test_get_button_text_proceed(
     assert mfdp.get_button_text("proceed", is_active=False).endswith("anyway :warning:")
 
 
-def make_dm_process(authors):
-    """A stand-in for MarkForDeploymentProcess; the DM text is a mock."""
+def test_alert_authors_about_rollback():
     fake = MagicMock()
-    fake.authors = authors
-    return fake
-
-
-def test_dm_authors_about_rollback_dms_each_author():
-    fake = make_dm_process(authors=["bravo", "alpha"])
+    fake.authors = ["alpha", "bravo"]
+    fake.old_deployment_version = DeploymentVersion(sha="b" * 40, image_version=None)
 
     mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
 
-    text = fake.get_rollback_dm_text.return_value
-    assert fake.send_dm.call_args_list == [call("alpha", text), call("bravo", text)]
-
-
-def test_dm_authors_about_rollback_dms_duplicate_authors_once():
-    fake = make_dm_process(authors=["alpha", "alpha"])
-
-    mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
-
-    fake.send_dm.assert_called_once_with(
-        "alpha", fake.get_rollback_dm_text.return_value
+    fake.mention_users_and_dm_non_members.assert_called_once_with(
+        usernames=["alpha", "bravo"],
+        message="rolling back to `bbbbbbbb` - you are listed as an author of this deploy.",
+        dm_message=fake.get_rollback_dm_text.return_value,
     )
 
-
-@pytest.mark.parametrize("authors", [None, []])
-def test_dm_authors_about_rollback_without_authors_dms_nobody(authors):
-    fake = make_dm_process(authors=authors)
-
-    mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
-
-    fake.send_dm.assert_not_called()
-
-
-def test_dm_authors_about_rollback_never_raises():
-    fake = make_dm_process(authors=["alpha"])
-    fake.send_dm.side_effect = Exception("boom")
-
+    # a Slack failure never stops the rollback itself
+    fake.mention_users_and_dm_non_members.side_effect = Exception("boom")
     mark_for_deployment.MarkForDeploymentProcess.alert_authors_about_rollback(fake)
 
 
