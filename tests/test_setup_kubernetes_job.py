@@ -1041,3 +1041,40 @@ def test_setup_kube_deployments_does_git_sha_changes_first():
         mock_log_obj.info.assert_any_call(
             "Not doing any further updates as we reached the limit (1)"
         )
+
+
+def test_setup_kube_deployments_can_propagate_app_errors_for_retry() -> None:
+    kube_client = mock.Mock()
+    app = mock.Mock(
+        kube_deployment=mock.Mock(
+            service="universe",
+            instance="main",
+            namespace="paasta",
+            deployment_version=DeploymentVersion("git", "config"),
+        )
+    )
+    app.create.side_effect = RuntimeError("Kubernetes API unavailable")
+
+    with mock.patch(
+        "paasta_tools.setup_kubernetes_job.list_all_paasta_deployments",
+        autospec=True,
+        return_value=[],
+    ), mock.patch(
+        "paasta_tools.setup_kubernetes_job.create_application_object",
+        autospec=True,
+        return_value=(True, app),
+    ):
+        with raises(RuntimeError, match="Kubernetes API unavailable"):
+            setup_kube_deployments(
+                kube_client=kube_client,
+                cluster="cluster",
+                service_instance_configs_list=[(True, mock.Mock())],
+                raise_on_error=True,
+            )
+
+        # The cron's existing log-and-continue behavior remains the default.
+        assert setup_kube_deployments(
+            kube_client=kube_client,
+            cluster="cluster",
+            service_instance_configs_list=[(True, mock.Mock())],
+        )
