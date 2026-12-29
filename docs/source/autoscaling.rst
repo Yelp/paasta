@@ -112,8 +112,8 @@ The currently available metrics providers are:
     `instant vector <https://prometheus.io/docs/prometheus/latest/querying/basics/#expression-language-data-types>`_
     with a single value.
 
-    This query is evaluated on the ``compute-infra-hpa`` Prometheus shard in the local cluster. If you need metrics
-    from another shard, you'll need to replicate them into the ``compute-infra-hpa`` shard.
+    This query is evaluated on the ``compute-infra-hpa-eks`` Prometheus shard in the local cluster. If you need metrics
+    from another shard, you'll need to replicate them into the ``compute-infra-hpa-eks`` shard.
 
   :setpoint: (optional, default: 1.0) The target value for your metric. The HPA will scale your service to try to keep
     the metric at this value. Can be any positive number.
@@ -218,7 +218,7 @@ The currently available metrics providers are:
 
     * ``kube_deployment_spec_replicas{deployment="service--name-instance--name"}`` would scale proportional to ``service_name.instance_name`` in the same cluster.
       (Underscores get replaced with ``--`` and the dot gets replaced with ``-`` in the deployment name.)
-      Because we run a separate compute-infra-hpa(-eks) Prometheus cluster per superregion, this query can only follow a service in the same cluster.
+      Because we run a separate compute-infra-hpa-eks Prometheus cluster per superregion, this query can only follow a service in the same cluster.
 
     * ``(hour(vector(time())) == bool 13) * (day_of_week(vector(time())) == bool 3) * 100`` would scale to 100 between 13:00 and 14:00 every Wednesday (UTC), and 0 otherwise.
       You probably want to have another metrics_provider based on actual load (e.g. ``cpu`` or ``worker-load``) alongside this one.
