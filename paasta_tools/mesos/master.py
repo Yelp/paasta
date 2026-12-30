@@ -173,7 +173,7 @@ class MesosMaster:
             data, stat = zk.get(os.path.join(path, leader[0]))
 
             if not data:
-                exceptions.MasterNotAvailableException(
+                raise exceptions.MasterNotAvailableException(
                     "Cannot retrieve valid MasterInfo data from ZooKeeper"
                 )
             else:
