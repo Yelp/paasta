@@ -116,6 +116,7 @@ def step_paasta_stop_when(context):
         service="fake_deployments_json_service",
         deploy_group=None,
         verify_image=False,
+        block=False,
     )
     context.force_bounce_timestamp = format_timestamp(datetime.utcnow())
     with mock.patch(
