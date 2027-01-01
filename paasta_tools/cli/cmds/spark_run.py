@@ -868,8 +868,10 @@ def configure_and_run_docker_container(
     aws_creds: Tuple[Optional[str], Optional[str], Optional[str]],
     cluster_manager: str,
     pod_template_path: str,
-    extra_driver_envs: Dict[str, str] = dict(),
+    extra_driver_envs: Optional[Dict[str, str]] = None,
 ) -> int:
+    if extra_driver_envs is None:
+        extra_driver_envs = {}
     docker_memory_limit = _calculate_docker_memory_limit(
         spark_conf, args.docker_memory_limit
     )
