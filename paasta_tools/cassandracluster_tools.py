@@ -126,12 +126,10 @@ class CassandraClusterDeploymentConfig(LongRunningServiceConfig):
 
     def validate(
         self,
-        params: List[str] = [
-            "cpus",
-            "dependencies_reference",
-            "deploy_group",
-        ],
+        params: Optional[List[str]] = None,
     ) -> List[str]:
+        if params is None:
+            params = ["cpus", "dependencies_reference", "deploy_group"]
         # Use InstanceConfig to validate shared config keys like cpus and mem
         # TODO: add mem back to this list once we fix PAASTA-15582 and
         # move to using the same units as flink/marathon etc.

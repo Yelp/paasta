@@ -883,7 +883,7 @@ def run_docker_container(
     dry_run=False,
     json_dict=False,
     framework=None,
-    secret_provider_kwargs={},
+    secret_provider_kwargs=None,
     skip_secrets=False,
     assume_pod_identity=False,
     assume_role_arn="",
@@ -900,6 +900,8 @@ def run_docker_container(
     In non-interactive mode when the run is complete, stop the container and
     remove it (with docker-py).
     """
+    if secret_provider_kwargs is None:
+        secret_provider_kwargs = {}
     if user_port:
         if check_if_port_free(user_port):
             chosen_port = user_port
